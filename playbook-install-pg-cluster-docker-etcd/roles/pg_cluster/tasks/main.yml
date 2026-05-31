@@ -8,12 +8,6 @@
     file: "{{ role_path }}/defaults/creds.yml"
   tags: always
 
-- name: Override patroni_cluster_name to pgbackrest_stanza_name when use_single_etcd_cluster=true
-  ansible.builtin.set_fact:
-    patroni_cluster_name: "{{ pgbackrest_stanza_name }}"
-  when: use_single_etcd_cluster | bool
-  tags: always
-
 - name: Confirm before reinitializing cluster
   ansible.builtin.pause:
     prompt: "WARNING: Reinitializing the cluster will delete all data. Type 'yes' to continue:"
@@ -67,31 +61,32 @@
       tags: etcd
   tags: etcd
 
-- name: Create standby cluster replication slot on primary
-  # Must exist before pg4 starts streaming; creates it only if absent (idempotent).
-  # Delegates to pg1 (primary leader) and runs once per standby cluster deployment.
-  become_user: postgres
-  ansible.builtin.shell: |
-    psql -U postgres -tAc "
-      SELECT pg_create_physical_replication_slot('{{ patroni_standby_primary_slot_name }}', true, false)
-      WHERE NOT EXISTS (
-        SELECT 1 FROM pg_replication_slots WHERE slot_name = '{{ patroni_standby_primary_slot_name }}'
-      );"
-  register: _slot_create
-  changed_when: _slot_create.stdout | trim != ''
-  failed_when: _slot_create.rc != 0
-  delegate_to: "{{ groups['primary_cluster_leader'] | first }}"
-  run_once: true
-  when:
-    - groups['standby_cluster_leader'] is defined
-    - groups['standby_cluster_leader'] | length > 0
-  tags: patroni
-
 - name: Install and configure Patroni
   include_tasks:
     file: custom/patroni.yml
     apply:
       tags: patroni
+  tags: patroni
+
+- name: Register permanent replication slot in Patroni DCS
+  # bootstrap.dcs.slots seeds the slot only on first initdb.
+  # This PATCH keeps the DCS in sync on every playbook run (idempotent).
+  # PATCH merges — it never overwrites unrelated DCS settings.
+  # Targets the primary VIP so the request always reaches the current leader.
+  ansible.builtin.uri:
+    url: "http://{{ keepalived_vip }}:{{ patroni_restapi_port }}/config"
+    method: PATCH
+    body_format: json
+    body:
+      slots:
+        "{{ patroni_standby_primary_slot_name }}":
+          type: physical
+    status_code: [200, 201]
+  run_once: true
+  when:
+    - inventory_hostname in groups['primary_cluster']
+    - groups['standby_cluster'] | default([]) | length > 0
+    - patroni_standby_primary_slot_name | default('') | length > 0
   tags: patroni
 
 - name: Configure pgBackRest
@@ -121,6 +116,20 @@
     apply:
       tags: users
   tags: users
+
+- name: Create replication slot config objects in postgres db
+  include_tasks:
+    file: custom/repl_slot_config.yml
+    apply:
+      tags: repl_slot_config
+  tags: repl_slot_config
+
+- name: Deploy repl_slot_manager.sh and cron job
+  include_tasks:
+    file: custom/repl_slot_manager.yml
+    apply:
+      tags: repl_slot_manager
+  tags: repl_slot_manager
 
 - name: Install and configure HAProxy
   include_tasks:
