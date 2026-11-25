@@ -24,9 +24,12 @@ system_packages:
   - acl
   - libpq-dev
   - curl
+  - iputils-arping
   - gnupg2
   - wget
+  - tldr
   - lsb-release
+  - inetutils-ping
   - ca-certificates
 
 patroni_packages:

@@ -5,6 +5,13 @@
 ```
 select * from pg_extension;
 
+[pg_tde](https://github.com/percona/pg_tde)
+This extension helps setup Application Level level for postgresql cluster. That is, Transparent Data Encryption, for data at rest.
+
+[pgmq](https://github.com/pgmq/pgmq)
+A lightweight message queue. Like AWS SQS and RSMQ but on Postgres.
+This is similar to Service Broker in SQLServer.
+
 [pgfincore]()
 This extension implements a set of functions to manage PostgreSQL data pages in the operating system's file cache.
 
@@ -24,7 +31,7 @@ pg_stat_statements tracks all queries that are executed on the server and record
 pg_wait_sampling is an extension for collecting sampling statistics of wait events.
 
 pg_stat_plans
-pg_stat_plans extends on pg_stat_statements and records query plans for all executed quries. This is very helpful when you're experiencing performance regressions due to inefficient query plans due to changed parameters or table sizes.
+pg_stat_plans extends on pg_stat_statements and records query plans for all executed queries. This is very helpful when you're experiencing performance regressions due to inefficient query plans due to changed parameters or table sizes.
 
 [pg_activity](https://github.com/dalibo/pg_activity?tab=readme-ov-file)
 pg_activity is a htop like application for PostgreSQL server activity monitoring, written in Python.
@@ -208,9 +215,89 @@ Total 25
 
 ```
 
-# Disaster Recovery with pgbackrest
+# Disaster Recovery with pgbackrest - https://pgbackrest.org/user-guide.html
 ### [https://pgbackrest.org]
 - [https://pgbackrest.org/user-guide.html#installation](https://pgbackrest.org/user-guide.html#installation)
+
+```bash
+# create repo
+sudo mkdir -p /vm-storage-02/pgbackrest/
+sudo chmod 750 /vm-storage-02/pgbackrest/
+sudo chown postgres:postgres /vm-storage-02/pgbackrest
+sudo -u postgres mkdir /vm-storage-02/pgbackrest/localhost
+
+# spool path
+sudo mkdir -p -m 750 /var/spool/pgbackrest
+sudo chown postgres:postgres /var/spool/pgbackrest
+
+
+# create log & config
+sudo mkdir -p -m 770 /var/log/pgbackrest
+sudo chown postgres:postgres /var/log/pgbackrest
+sudo mkdir -p /etc/pgbackrest
+sudo mkdir -p /etc/pgbackrest/conf.d
+sudo touch /etc/pgbackrest/pgbackrest.conf
+sudo chmod 640 /etc/pgbackrest/pgbackrest.conf
+sudo chown postgres:postgres /etc/pgbackrest/pgbackrest.conf
+
+# Modify postgres config to allow wal archive & restore
+  # restart postgres
+archive_command = 'pgbackrest --stanza=localhost archive-push %p'
+archive_mode = on
+
+
+# populate config file. sudo nano /etc/pgbackrest/pgbackrest.conf
+cat <<'EOF' | sudo tee /etc/pgbackrest/pgbackrest.conf > /dev/null
+[localhost]
+pg1-path=/var/lib/postgresql/18/main
+
+[global]
+repo1-path=/vm-storage-02/pgbackrest/localhost
+repo1-retention-full=1
+repo1-retention-diff=2
+repo1-bundle=y
+repo1-block=y
+start-fast=y
+archive-async=y
+spool-path=/var/spool/pgbackrest
+process-max=4
+log-level-file=detail
+#log-path=/var/log/pgbackrest
+log-subprocess=y
+
+[global:archive-get]
+process-max=4
+
+[global:archive-push]
+process-max=2
+compress-level=3
+EOF
+
+# Create backup & verify
+sudo -u postgres pgbackrest --stanza=localhost --log-level-console=info stanza-create
+sudo -u postgres pgbackrest --stanza=localhost --log-level-console=detail --log-level-file=detail --annotation=description="Full backup after fresh setup" backup
+  # if backup filure happened onetime, and subsequent fails with missing file
+sudo -u postgres pgbackrest --stanza=localhost --log-level-console=detail --log-level-file=detail --no-resume --annotation=description="Full backup after fresh setup" backup
+sudo -u postgres pgbackrest --stanza=localhost --log-level-console=detail --annotation=description="Diff backup after fresh setup" --type=diff backup
+sudo -u postgres pgbackrest --stanza=localhost --type=incr backup
+
+sudo -u postgres pgbackrest --stanza=localhost --log-level-console=info info
+
+# Restore - https://pgbackrest.org/user-guide.html#restore
+sudo -u postgres pgbackrest --stanza=localhost --delta --log-level-console=detail restore
+
+sudo -u postgres pgbackrest --stanza=localhost --set=20261015-070800F_20261015-070809I info
+
+
+```
+
+# Samba Shared Directory for pgbackrest of remote PostgreSQL Servers
+  # pgbackrest will run from KVM VM host like SqlRed or SqlBuntu
+  # Backup destination would be KVM Hypervisor host ryzen9 /stale-storage/share-stalestorage/pgbackrest_backups
+
+- PostgreSQL-Learning/book--learn-postgres/pgbackrest-from-kvm-vm-on-ryzen9-using-samba-share.md
+
+
 
 ## Enable password less ssh between pgbackrest host and postgresql host
 ```

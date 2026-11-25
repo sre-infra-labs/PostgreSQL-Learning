@@ -69,39 +69,109 @@
     mode: '0644'
   notify: reload systemd daemon
 
-- name: Reload systemd and enable etcd service
+- name: Wait for apt lock to be released before starting etcd
+  ansible.builtin.shell: |
+    while fuser /var/lib/apt/lists/lock /var/cache/apt/archives/lock /var/lib/dpkg/lock* 2>/dev/null; do
+      sleep 1
+    done
+  timeout: 30
+  changed_when: false
+
+# ─── Existing-cluster replica mode: wipe stale etcd data, then just enable ───
+# A previous failed run may have left /var/lib/etcd with old raft state.
+# Starting etcd with that data while INITIAL_CLUSTER_STATE=existing causes an
+# immediate clean exit (Duration: 1ms). Always wipe before ACTIVATE starts it.
+- name: Stop etcd and wipe stale data directory (existing-cluster replica mode)
+  ansible.builtin.shell: |
+    systemctl stop etcd 2>/dev/null || true
+    rm -rf /var/lib/etcd/*
+  args:
+    executable: /bin/bash
+  when: (etcd_cluster_state | default('new')) == 'existing'
+  changed_when: true
+
+# Reload systemd + enable the unit but do NOT start it; ACTIVATE will start it
+# after registering the node as an etcd learner on the leader.
+- name: Reload systemd daemon and enable etcd unit (existing-cluster mode — ACTIVATE starts it)
+  ansible.builtin.systemd:
+    name: etcd
+    enabled: true
+    daemon_reload: true
+  when: (etcd_cluster_state | default('new')) == 'existing'
+
+# ─── New cluster mode: start etcd now and verify health ──────────────────────
+- name: Reload systemd, enable and start etcd service (new cluster mode)
   ansible.builtin.systemd:
     name: etcd
     state: started
     enabled: true
     daemon_reload: true
+  when: (etcd_cluster_state | default('new')) != 'existing'
+
+- name: Check if etcd process is running (with retries for startup)
+  ansible.builtin.command: systemctl is-active etcd
+  register: etcd_process_check
+  changed_when: false
+  failed_when: false
+  retries: 10
+  delay: 1
+  until: etcd_process_check.rc == 0
+  timeout: 30
+  when: (etcd_cluster_state | default('new')) != 'existing'
+
+- name: Show etcd status if not running
+  ansible.builtin.command: systemctl status etcd --no-pager
+  when:
+    - (etcd_cluster_state | default('new')) != 'existing'
+    - etcd_process_check is defined
+    - etcd_process_check.rc != 0
+  changed_when: false
+  ignore_errors: true
+
+- name: Show recent etcd logs for diagnosis
+  ansible.builtin.command: journalctl -u etcd -n 50 --no-pager
+  when:
+    - (etcd_cluster_state | default('new')) != 'existing'
+    - etcd_process_check is defined
+    - etcd_process_check.rc != 0
+  changed_when: false
+  ignore_errors: true
+
+- name: Fail if etcd process is not running
+  ansible.builtin.fail:
+    msg: "etcd process is not running on {{ inventory_hostname }}. Check logs above."
+  when:
+    - (etcd_cluster_state | default('new')) != 'existing'
+    - etcd_process_check is defined
+    - etcd_process_check.rc != 0
 
 - name: Wait for etcd client port on this node
-  ansible.builtin.wait_for:
-    host: localhost
-    port: 2379
-    state: started
-    timeout: 60
-    delay: 5
+  ansible.builtin.shell: |
+    curl -s http://127.0.0.1:2379/health >/dev/null 2>&1 && echo "ok" || echo "fail"
+  args:
+    executable: /bin/bash
   register: etcd_wait
+  until: etcd_wait.stdout.strip() == "ok"
+  retries: 5
+  delay: 1
+  timeout: 30
   ignore_errors: true
-
-- name: Check etcd service logs if port wait failed
-  ansible.builtin.shell: journalctl -xeu etcd.service 2>&1 | tail -30
-  when: etcd_wait is failed
-  ignore_errors: true
+  when: (etcd_cluster_state | default('new')) != 'existing'
 
 - name: Verify etcd health on {{ inventory_hostname }}
-  ansible.builtin.uri:
-    url: "http://{{ ip }}:2379/health"
-    method: GET
-    status_code: 200
-  register: etcd_health
-  until: etcd_health.status == 200
-  retries: 15
-  delay: 3
+  ansible.builtin.shell: |
+    curl -s http://127.0.0.1:2379/health >/dev/null 2>&1 && echo "ok" || echo "fail"
+  args:
+    executable: /bin/bash
+  register: etcd_health_check
+  until: etcd_health_check.stdout.strip() == "ok"
+  retries: 5
+  delay: 1
+  timeout: 30
   ignore_errors: true
+  when: (etcd_cluster_state | default('new')) != 'existing'
 
 - name: etcd is healthy on {{ inventory_hostname }}
   ansible.builtin.debug:
     msg: "etcd running on {{ inventory_hostname }} ({{ ip }}:2379)"
+  when: (etcd_cluster_state | default('new')) != 'existing'

@@ -28,11 +28,12 @@ Untitled*.ipynb
 .DS_Store
 consul_secret.yml
 course-udemy-amazon-aurora-postgres/*
+*/poc/*
 
 vault-pass
 .venv
 venv
-
+*/.augment/*
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
@@ -61,6 +62,8 @@ share/python-wheels/
 .installed.cfg
 *.egg
 MANIFEST
+*/logs/*
+*/Logs/*
 
 # PyInstaller
 #  Usually these files are written by a python script from a template
