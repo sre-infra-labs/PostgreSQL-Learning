@@ -235,6 +235,12 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - /var/lib/pgbadger/data/html:/reports:ro
+    networks:
+      - lab-network
+
+networks:
+  lab-network:
+    external: true
 EOF
 
 sudo tee /opt/pgbadger-report/.env > /dev/null <<EOF
@@ -242,6 +248,13 @@ PG_UID=$(id -u postgres)
 WWW_GID=$(getent group www-data | cut -d: -f3)
 EOF
 sudo chmod 0644 /opt/pgbadger-report/.env
+```
+
+The compose file attaches the container to the existing `lab-network` (subnet `172.18.0.0/16`). Compose does not create external networks, so create it first if it doesn't exist:
+
+```bash
+sudo docker network inspect lab-network >/dev/null 2>&1 || \
+  sudo docker network create --driver bridge --subnet=172.18.0.0/16 lab-network
 ```
 
 Start it:

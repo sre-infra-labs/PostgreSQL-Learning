@@ -1,0 +1,57 @@
+---
+- name: Begin pg_standalone/custom/repository.yml
+  ansible.builtin.debug:
+    msg: "Setting up PGDG yum repository for PostgreSQL {{ postgresql_version }} (EL{{ ansible_facts['distribution_major_version'] }} {{ ansible_facts['architecture'] }})"
+
+# -------------------------------------------------------------------
+# PGDG repository RPM — the official way to enable PostgreSQL packages on RHEL-family systems.
+# URL pattern: reporpms/EL-<major>-<arch>/pgdg-redhat-repo-latest.noarch.rpm
+# -------------------------------------------------------------------
+# Import the PGDG signing key first: the ansible dnf module does not auto-import keys, so
+# validating the repo RPM itself fails with "Public key ... is not installed".
+- name: Import PGDG RPM signing key
+  ansible.builtin.rpm_key:
+    key: https://download.postgresql.org/pub/repos/yum/keys/PGDG-RPM-GPG-KEY-RHEL
+    state: present
+
+- name: Install PGDG repository RPM
+  ansible.builtin.dnf:
+    name: "https://download.postgresql.org/pub/repos/yum/reporpms/EL-{{ ansible_facts['distribution_major_version'] }}-{{ ansible_facts['architecture'] }}/pgdg-redhat-repo-latest.noarch.rpm"
+    state: present
+    disable_gpg_check: false
+  environment: "{{ proxy_env | default({}) }}"
+
+# PGDG repo files build the URL from $releasever_major.$releasever_minor. CentOS Stream reports
+# releasever "9-stream" (no minor part), which yields a non-existent path (rhel-9.-x86_64 → 404).
+# Rewrite to the major-only path (rhel-9-$basearch), which PGDG serves for all EL9 systems.
+- name: Find PGDG repo files
+  ansible.builtin.find:
+    paths: /etc/yum.repos.d
+    patterns: "pgdg-*.repo"
+  register: _pgdg_repo_files
+
+- name: Point PGDG repo URLs at the major-version path (CentOS Stream releasever fix)
+  ansible.builtin.replace:
+    path: "{{ item.path }}"
+    regexp: 'rhel-\$releasever_major\.\$releasever_minor-'
+    replace: "rhel-{{ ansible_facts['distribution_major_version'] }}-"
+  loop: "{{ _pgdg_repo_files.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+
+# The distro's AppStream "postgresql" module would shadow the PGDG packages — disable it.
+# Not every EL release ships this module, so failure here is non-fatal.
+- name: Disable built-in AppStream postgresql module (conflicts with PGDG packages)
+  ansible.builtin.command: dnf -qy module disable postgresql
+  register: _pg_module_disable
+  failed_when: false
+  changed_when: false
+
+- name: Refresh dnf metadata to pick up PGDG packages
+  ansible.builtin.dnf:
+    update_cache: true
+  environment: "{{ proxy_env | default({}) }}"
+
+- name: End pg_standalone/custom/repository.yml
+  ansible.builtin.debug:
+    msg: "PGDG repository configured"
