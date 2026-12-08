@@ -42,6 +42,20 @@ Run on `<primary-host>`, as `postgres`:
 CREATE ROLE replicator WITH REPLICATION LOGIN PASSWORD '<replicator-password>';
 ```
 
+`pg_rewind` (section 7) reads files on the source server through file functions. `replicator` needs execute rights on them. Without these grants, `pg_rewind` fails with `permission denied for function pg_read_binary_file`:
+
+```sql
+GRANT EXECUTE ON FUNCTION pg_read_binary_file(text), pg_read_binary_file(text,boolean), pg_read_binary_file(text,bigint,bigint), pg_read_binary_file(text,bigint,bigint,boolean), pg_stat_file(text,boolean), pg_ls_dir(text,boolean,boolean) TO replicator;
+```
+
+Pass all four `pg_read_binary_file` overloads: `pg_rewind` reads data files with the four-argument form, so granting only the one-argument form still fails with the same error. Granting the `pg_read_server_files` role is not enough on its own here: in this cluster its ACLs on these functions are empty (`proacl` shows only `postgres=X`). Check with:
+
+```sql
+SELECT has_function_privilege('replicator','pg_read_binary_file(text)','EXECUTE');   -- t
+```
+
+Grants replicate to the standby, so one grant on the primary covers both nodes.
+
 ## 3. Primary: pg_hba.conf entry
 
 Add a replication line for the standby, before the generic `host all all` lines. Run on `<primary-host>`, then reload:
@@ -144,6 +158,16 @@ SELECT pg_is_in_recovery();                          -- t
 SELECT status, sender_host FROM pg_stat_wal_receiver;
 ```
 
+Check the control file on both nodes. Run as `postgres` (or as `root` with `su -s /bin/sh postgres -c`):
+
+```bash
+/usr/pgsql-16/bin/pg_controldata -D <primary-data-dir> | grep -E 'Database cluster state|TimeLineID|Latest checkpoint location|Database system identifier'
+```
+
+- `<primary-host>`: `Database cluster state: in production`, timeline `1`.
+- `<standby-host>`: `Database cluster state: in archive recovery`, timeline as received by the standby.
+- Both nodes must show the same `Database system identifier`. A different value means they are not the same cluster.
+
 Write on the primary and read on the standby:
 
 ```sql
@@ -158,54 +182,131 @@ INSERT INTO repl_check VALUES (2, 'x');              -- must fail: read-only tra
 
 ## 7. Split-brain drill and recovery with pg_rewind
 
-This creates two primaries on purpose. Use it on a lab setup only.
+This drill makes the primary go down, promotes the standby, and then lets the old primary start again and accept writes. The result is two primaries. Use it on a lab setup only.
+
+Scenario:
+
+1. `<primary-host>` crashes.
+2. `<standby-host>` is promoted and accepts writes.
+3. `<primary-host>` starts again without `standby.signal`, so it comes up as a primary and also accepts writes.
+4. Resolve it with `pg_rewind`: the old primary becomes a standby of the new primary.
 
 ### 7.1 Preconditions
 
-- Section 6 passes.
+- Section 6 passes, and `pg_stat_replication` on `<primary-host>` shows `<standby-host>` streaming.
+- `<primary-host>` has no `standby.signal` (it is the primary). Check: `ls <primary-data-dir>/standby.signal` must fail.
 - Keep the replication password available for `pg_rewind`.
-- The primary's archiving must not write to the shared repo while the drill runs. Disable it with a drill file that sorts after `90-replication.conf` (for example `95-drill.conf` with `archive_command = 'true'`), then remove it when the drill ends.
+- `replicator` has EXECUTE on the file functions (section 2). Check on the current primary: `SELECT has_function_privilege('replicator','pg_read_binary_file(text)','EXECUTE');` returns `t`.
+- A dry run passes before the real rewind: `pg_rewind ... --dry-run --progress` ends with `pg_rewind: Done!`.
+- The old primary must not archive WAL into the shared repo while the drill runs, because its timeline would then mix with the new primary's. Create the drill file **before** the crash, on `<primary-host>` (`root`):
 
-### 7.2 Generate the split
+  ```bash
+  echo "archive_command = 'true'" > <primary-data-dir>/conf.d/95-drill.conf
+  chown postgres:postgres <primary-data-dir>/conf.d/95-drill.conf
+  su -s /bin/sh postgres -c "psql -tAc 'SELECT pg_reload_conf()'"
+  ```
 
-1. Promote the standby while the primary still runs. On `<standby-host>`:
+  `95-drill.conf` sorts after `90-replication.conf`, so its `archive_command` wins. Remove it in section 7.6.
 
-   ```sql
-   SELECT pg_promote(wait => true);
-   ```
+### 7.2 Baseline
 
-2. Write different rows on each side:
+On `<primary-host>`:
 
-   ```sql
-   -- <primary-host> (still a primary)
-   INSERT INTO repl_check VALUES (100, 'split: only on <primary-host>');
+```sql
+SELECT pg_is_in_recovery();                        -- f
+SELECT timeline_id FROM pg_control_checkpoint();   -- 1
+```
 
-   -- <standby-host> (new primary)
-   INSERT INTO repl_check VALUES (200, 'split: only on <standby-host>');
-   ```
+On `<standby-host>`:
 
-3. Confirm both are primaries on different timelines:
+```sql
+SELECT pg_is_in_recovery();                        -- t
+```
 
-   ```sql
-   SELECT pg_is_in_recovery();                        -- f on both
-   SELECT timeline_id FROM pg_control_checkpoint();   -- 1 on <primary-host>, 2 on <standby-host>
-   ```
+Write one row on the primary, so you can see it later:
 
-### 7.3 Resolve with pg_rewind
+```sql
+-- <primary-host>
+INSERT INTO repl_check VALUES (1, 'baseline before drill');
+```
 
-Choose `<standby-host>` as the surviving primary. Rows written only on `<primary-host>` are lost when it is rewound. Save them first if you need them:
+### 7.3 The primary goes down
+
+Simulate a crash, not a clean stop. On `<primary-host>` (`root`):
+
+```bash
+systemctl kill -s SIGKILL postgresql
+systemctl stop postgresql                            # cancels the automatic restart, see note below
+systemctl is-active postgresql                       # inactive (or failed)
+ps -ef | grep '[p]ostgres:'                          # no output
+/usr/pgsql-16/bin/pg_controldata -D <primary-data-dir> | grep 'Database cluster state'   # in production (crash left it unclean)
+```
+
+Note: the playbook's unit has `Restart=on-failure` and `RestartSec=10`. A SIGKILL counts as a failure, so systemd starts PostgreSQL again after 10 seconds. `systemctl disable` does not prevent this, because it only affects start at boot. `systemctl stop` run right after the kill cancels the pending restart. Run `systemctl stop` within 10 seconds of the kill. Check that the drill target is `<primary-host>` before you kill anything.
+
+On `<standby-host>`, the WAL receiver now reports no connection. Confirm:
+
+```sql
+SELECT status FROM pg_stat_wal_receiver;             -- no row, or a non-streaming status
+```
+
+### 7.4 Promote the standby
+
+On `<standby-host>`:
+
+```sql
+SELECT pg_promote(wait => true);
+SELECT pg_is_in_recovery();                          -- f
+SELECT timeline_id FROM pg_control_checkpoint();     -- 2 after the promotion checkpoint
+INSERT INTO repl_check VALUES (200, 'split: written on promoted <standby-host>');
+```
+
+### 7.5 The old primary comes back and accepts writes
+
+Start the old primary. It has no `standby.signal`, so it opens as a primary on timeline 1. On `<primary-host>` (`root`):
+
+```bash
+systemctl start postgresql
+```
+
+As `postgres`, check that it accepts writes:
+
+```sql
+-- <primary-host>
+SELECT pg_is_in_recovery();                          -- f  (it thinks it is the primary)
+INSERT INTO repl_check VALUES (100, 'split: written on old <primary-host>');
+SELECT id, note FROM repl_check ORDER BY id;         -- rows 1, 100 here; 1, 200 on <standby-host>
+```
+
+Now both nodes are primaries:
+
+```sql
+-- <primary-host>
+SELECT timeline_id FROM pg_control_checkpoint();     -- 1
+
+-- <standby-host>
+SELECT timeline_id FROM pg_control_checkpoint();     -- 2
+```
+
+Both accept writes. Their rows differ. This is the split brain.
+
+### 7.6 Resolve with pg_rewind
+
+Choose `<standby-host>` as the surviving primary, because it has the newer timeline. Rows written only on `<primary-host>` (id 100) will be lost when it is rewound. Save them first:
 
 ```sql
 -- <primary-host>
 COPY (SELECT * FROM repl_check WHERE id = 100) TO '/tmp/split-only.csv' CSV;
 ```
 
-1. **Stop the old primary cleanly.** On `<primary-host>` (`root`):
+1. **Stop the old primary cleanly.** `pg_rewind` needs the target to be shut down cleanly. On `<primary-host>` (`root`):
 
    ```bash
    systemctl stop postgresql
-   /usr/pgsql-16/bin/pg_controldata <primary-data-dir> | grep 'Database cluster state'   # must say: shut down
+   /usr/pgsql-16/bin/pg_controldata -D <primary-data-dir> | grep 'Database cluster state'   # must say: shut down
    ```
+
+   If it says `in production` or `in crash recovery`, start PostgreSQL once and stop it again with `systemctl stop postgresql`, then check again.
 
 2. **Rewind onto the surviving primary's timeline.** On `<primary-host>` as `postgres`:
 
@@ -216,9 +317,9 @@ COPY (SELECT * FROM repl_check WHERE id = 100) TO '/tmp/split-only.csv' CSV;
      --progress
    ```
 
-   Do not use `-R`. The playbook resets `postgresql.auto.conf`, which would remove what `-R` writes. Use the file in section 4 instead.
+   Do not use `-R`. The playbook resets `postgresql.auto.conf`, which would remove what `-R` writes. Use `conf.d/90-replication.conf` (section 4) instead.
 
-   `pg_rewind` fetches any WAL it needs through `restore_command` (see 09-pgbackrest.md section 9.9.1).
+   `pg_rewind` fetches any WAL it needs through `restore_command` in `90-replication.conf`.
 
 3. **Make the old primary a standby.** On `<primary-host>` (`root`):
 
@@ -233,31 +334,48 @@ COPY (SELECT * FROM repl_check WHERE id = 100) TO '/tmp/split-only.csv' CSV;
    primary_conninfo = 'host=<standby-host> port=5432 user=replicator application_name=<primary-host>'
    ```
 
-   Then `systemctl start postgresql`.
+4. **Remove the drill file** and start PostgreSQL:
 
-4. **Remove the drill file** on `<primary-host>` and restart PostgreSQL.
+   ```bash
+   rm <primary-data-dir>/conf.d/95-drill.conf
+   systemctl start postgresql
+   ```
 
-### 7.4 Verify
+### 7.7 Verify
 
-On `<standby-host>`:
-
-```sql
-SELECT application_name, state FROM pg_stat_replication;   -- <primary-host> must appear
-```
-
-On `<primary-host>`:
+On `<standby-host>` (new primary):
 
 ```sql
-SELECT pg_is_in_recovery();                              -- t
-SELECT id, note FROM repl_check ORDER BY id;             -- id 100 gone; id 200 present
+SELECT application_name, state FROM pg_stat_replication;   -- <primary-host> must appear, state streaming
 ```
 
-Take a new full backup on the new primary, following 09-pgbackrest.md section 9.9.2.
+Control file on both nodes. Run as `postgres`:
 
-### 7.5 Troubleshooting
+```bash
+# <standby-host> (new primary): timeline 2, state in production
+/usr/pgsql-16/bin/pg_controldata -D <primary-data-dir> | grep -E 'Database cluster state|Latest checkpoint.s TimeLineID'
 
-- `target server must be shut down cleanly`: run `systemctl stop postgresql` on the old primary, then retry.
-- Missing WAL during rewind: check `restore_command` and the repo mount. See 09-pgbackrest.md sections 9.5 and 9.13.
+# <primary-host> (now a standby): state in archive recovery, timeline 2 after the rewind
+/usr/pgsql-16/bin/pg_controldata -D <primary-data-dir> | grep -E 'Database cluster state|Latest checkpoint.s TimeLineID|Database system identifier'
+```
+
+Both nodes must show the same `Database system identifier`. The `Latest checkpoint's TimeLineID` on `<primary-host>` must be `2` after the rewind and the restart.
+
+On `<primary-host>` (now a standby):
+
+```sql
+SELECT pg_is_in_recovery();                                -- t
+SELECT status, received_tli FROM pg_stat_wal_receiver;     -- streaming, received_tli 2
+SELECT id, note FROM repl_check ORDER BY id;               -- id 100 gone; id 200 present
+```
+
+Take a new full backup on the new primary, following 09-pgbackrest.md section 9.9.2. Archiving now runs only on `<standby-host>`.
+
+### 7.8 Troubleshooting
+
+- `target server must be shut down cleanly`: stop PostgreSQL on the old primary, then retry. After a crash, start and stop it once before `pg_rewind`.
+- `could not find previous WAL` or missing WAL during rewind: check `restore_command` in `90-replication.conf` and the repo mount (09-pgbackrest.md sections 9.5 and 9.13).
+- The old primary never reaches `streaming`: the `replicator` line in `.pgpass` (section 5, step 4) and `pg_hba.conf` (section 3) must still be in place.
 
 ## 8. Routine checks
 
