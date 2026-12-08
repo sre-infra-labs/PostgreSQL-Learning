@@ -589,6 +589,20 @@ Notes:
 - Do not use `--type=standby` unless you are building a replica. It creates `standby.signal`, and the server stays read-only until promoted.
 - After a restore, `SELECT pg_is_in_recovery();` must return `f` before applications write.
 
+### 9.10.1 Build a streaming standby from the primary's repo
+
+Use this when a standby is built from the primary's stanza. Both nodes must use the same stanza name and the same `repo1-path` (section 9.5 or 9.6). The stanza is the primary's host name.
+
+> **Run on:** standby PostgreSQL host, as `postgres`, after its data directory is empty and PostgreSQL is stopped.
+
+```bash
+pgbackrest --stanza=<primary-hostname> --type=standby restore
+```
+
+- `--type=standby` creates `standby.signal`.
+- Do not put `primary_conninfo` in `postgresql.auto.conf` through `--recovery-option`. Put it in a `conf.d` file. The replication guide shows where.
+- Run `stanza-create` only on the primary. The standby never runs it.
+
 ### 9.11 Delete a stanza
 
 > **Run on:** PostgreSQL host
