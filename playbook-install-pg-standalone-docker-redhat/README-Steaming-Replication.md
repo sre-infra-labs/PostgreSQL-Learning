@@ -20,7 +20,8 @@ Where to run each block:
 
 ## 1. Prerequisites
 
-- Repo, mount, and pgBackRest config on both nodes: **09-pgbackrest.md section 9.5** (method 2) and **section 9.3** (`[global]` block).
+- Repo share on both nodes: **09-pgbackrest.md section 9.5** (method 2). The share is authenticated, so each container needs the `/etc/pgbackrest-smb.cred` credentials file from section 9.5.2 and the mount from section 9.5.3. Guest access is not used.
+- pgBackRest `[global]` block on both nodes: **section 9.3**.
 - Primary backup and stanza on the shared repo: **09-pgbackrest.md section 9.9.2**.
 - `data_checksums` on (needed by `pg_rewind` without `wal_log_hints`).
 

@@ -38,7 +38,7 @@ Replace the placeholders:
 | # | Method | Repo location | Works in Docker containers? |
 | - | ------ | ------------- | --------------------------- |
 | 1 | Local directory on the same PostgreSQL host | `/var/lib/pgbackrest` | Yes, if the path is a volume |
-| 2 | SMB share on the KVM host `ryzen9`, mounted on the PostgreSQL host (working on `sqlred`) | `/mnt/pgbackrest-repo/pgbackrest_backups` (on `ryzen9`: `/stale-storage/share-stalestorage/pgbackrest_backups`) | Yes, with a CIFS mount inside the container |
+| 2 | SMB share on the KVM host `ryzen9`, authenticated with a credentials file, mounted on the PostgreSQL host | `/mnt/pgbackrest-repo/pgbackrest_backups` (on `ryzen9`: `/stale-storage/share-stalestorage/pgbackrest_backups`) | Yes, with a CIFS mount inside the container |
 | 3 | SSH to the KVM host `ryzen9` (pgbackrest runs on both ends) | `/stale-storage/share-stalestorage/pgbackrest_backups` on `ryzen9` | **No.** It needs passwordless SSH in both directions for the `postgres` user, so use methods 2, 4, or 5 in containers. |
 | 4 | Amazon S3 with an access key and secret key | `s3://<bucket>/pgbackrest` | Yes |
 | 5 | Amazon S3 with IAM Roles Anywhere (no stored keys) | `s3://<bucket>/pgbackrest` | Yes, if the certificate files are mounted |
@@ -115,11 +115,35 @@ Create the directory:
 sudo install -d -o postgres -g postgres -m 0750 /var/lib/pgbackrest
 ```
 
-### 9.5 Method 2: SMB share from `ryzen9` (no SSH, guest access)
+### 9.5 Method 2: SMB share from `ryzen9` (no SSH, credentials file)
 
-This is the setup that is running on `sqlred`. `ryzen9` exports `/stale-storage/share-stalestorage` as the Samba share `share-stalestorage`, with guest access. The repo is the `pgbackrest_backups` folder inside that share.
+`ryzen9` exports `/stale-storage/share-stalestorage` as the Samba share `share-stalestorage`. Access is authenticated: only members of the `sambashare` group can connect, and only that group can write. Guest access is not used. The share setup is in `Linux-Learning/Fresh-Linux-OS-Setup/Sofwares-n-Config.md`, section "Shared Folders (samba) when using Ubuntu-Mate-Desktop".
 
-Mount it on the PostgreSQL host (once):
+The repo is the `pgbackrest_backups` folder inside the share. The PostgreSQL host mounts the share with a service user, `pgbackrest`, which is a member of `sambashare`.
+
+#### 9.5.1 Service user on ryzen9
+
+> **Run on:** ryzen9 (once; needs sudo)
+
+Create the `pgbackrest` Samba user and the group-writable repo folder. The steps are in [Linux-Learning/Fresh-Linux-OS-Setup/Sofwares-n-Config.md](../../../Linux-Learning/Fresh-Linux-OS-Setup/Sofwares-n-Config.md), section "Shared Folders (samba) when using Ubuntu-Mate-Desktop", under "Service account for backup clients". Use the Samba password from there in step 9.5.2.
+
+#### 9.5.2 Credentials file on the PostgreSQL host
+
+> **Run on:** PostgreSQL host (container shell as `root` in a container)
+
+```bash
+sudo install -m 600 /dev/null /etc/pgbackrest-smb.cred
+sudo tee /etc/pgbackrest-smb.cred > /dev/null <<'EOF'
+username=pgbackrest
+password=<SMB_PASSWORD>
+domain=WORKGROUP
+EOF
+sudo chmod 600 /etc/pgbackrest-smb.cred
+```
+
+Replace `<SMB_PASSWORD>` with the Samba password from step 9.5.1. The file must stay mode `0600`, owned by `root`.
+
+#### 9.5.3 Mount the share
 
 > **Run on:** PostgreSQL host
 
@@ -127,19 +151,18 @@ Mount it on the PostgreSQL host (once):
 sudo dnf install -y cifs-utils          # Ubuntu/Debian: sudo apt install -y cifs-utils
 sudo mkdir -p /mnt/pgbackrest-repo
 sudo mount -t cifs //ryzen9/share-stalestorage /mnt/pgbackrest-repo \
-  -o guest,uid=postgres,gid=postgres,dir_mode=0755,file_mode=0644,nobrl,mfsymlinks
-sudo -u postgres sh -c 'touch /mnt/pgbackrest-repo/test && rm /mnt/pgbackrest-repo/test && echo WRITE-OK'
-sudo -u postgres mkdir -p /mnt/pgbackrest-repo/pgbackrest_backups
+  -o credentials=/etc/pgbackrest-smb.cred,uid=postgres,gid=postgres,dir_mode=0750,file_mode=0640,nobrl,mfsymlinks,vers=3.1.1
+sudo -u postgres sh -c 'echo x > /mnt/pgbackrest-repo/pgbackrest_backups/_wtest && rm /mnt/pgbackrest-repo/pgbackrest_backups/_wtest && echo WRITE-OK'
 ```
 
-`mfsymlinks` is required: pgbackrest creates a `latest` symlink after each backup, and CIFS needs this option to emulate symlinks.
+`mfsymlinks` is required: pgbackrest creates a `latest` symlink after each backup, and CIFS needs this option to emulate symlinks. The test writes into the repo folder, because that is the folder pgBackRest uses.
 
 Make the mount permanent. Add this line to `/etc/fstab`:
 
 > **Run on:** PostgreSQL host
 
 ```text
-//ryzen9/share-stalestorage  /mnt/pgbackrest-repo  cifs  guest,uid=postgres,gid=postgres,dir_mode=0755,file_mode=0644,nobrl,mfsymlinks,_netdev  0  0
+//ryzen9/share-stalestorage  /mnt/pgbackrest-repo  cifs  credentials=/etc/pgbackrest-smb.cred,uid=postgres,gid=postgres,dir_mode=0750,file_mode=0640,nobrl,mfsymlinks,vers=3.1.1,_netdev,x-systemd.automount  0  0
 ```
 
 Then run `sudo systemctl daemon-reload && sudo mount -a`.
@@ -153,7 +176,11 @@ Repo lines for `/etc/pgbackrest/pgbackrest.conf`:
 repo1-path=/mnt/pgbackrest-repo/pgbackrest_backups
 ```
 
-The folder on `ryzen9` must be writable for the guest mapping. The ownership and ACL steps are in [playbook-convert-standalone-2-patroni-cluster/Convert-a-Standalone-to-a-Patroni-Cluster--RHEL.md](../../playbook-convert-standalone-2-patroni-cluster/Convert-a-Standalone-to-a-Patroni-Cluster--RHEL.md) (around the `pgbackrest_backups` setup).
+#### 9.5.4 Troubleshooting
+
+- `mount error(13): Permission denied` or `NT_STATUS_LOGON_FAILURE`: the Samba password in `/etc/pgbackrest-smb.cred` is wrong, or the user is not in `sambashare`.
+- `Permission denied` on writes: check the folder on `ryzen9` (`ls -ld` should show group `sambashare` and mode `drwxrwsr-x`) and that `pgbackrest` is in the group.
+- Containers: the mount and `/etc/fstab` entry live in the container's writable layer. Repeat 9.5.2 and 9.5.3 after a container recreate.
 
 ### 9.6 Method 3: SSH to `ryzen9` (pgbackrest on both hosts)
 
@@ -638,7 +665,7 @@ Then run commands with `--repo=2` to target it, for example `pgbackrest --stanza
 
 | Symptom | Likely cause | Fix |
 | ------- | ------------ | --- |
-| `Permission denied` creating a directory in the repo (method 2) | Repo folder on `ryzen9` is not writable by the guest mapping | Fix ownership and ACLs of `/stale-storage/share-stalestorage/pgbackrest_backups` on `ryzen9` (see the RHEL runbook) |
+| `Permission denied` creating a directory in the repo (method 2) | Repo folder on `ryzen9` is not group-writable, or the `pgbackrest` user is not in `sambashare` | See section 9.5.4 |
 | `ArchiveMismatchError ... unable to find a valid repository` | The stanza belongs to a different system ID | Compare `pg_controldata` with `pgbackrest info`, then use `stanza-upgrade` or a new stanza (section 9.9.2) |
 | `check` waits for a WAL segment | `archive_command` is failing | Read `pg_stat_archiver`, then run `pgbackrest --stanza=<hostname> --log-level-console=detail archive-push <wal file>` by hand |
 | Remote process protocol error (method 3) | pgbackrest versions differ between hosts | Make both `pgbackrest version` outputs identical |
