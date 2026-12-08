@@ -18,6 +18,15 @@ Where to run each block:
 
 - **Container shell**: `docker exec -it <container> bash`, then `root` for `systemctl` and file edits, `su -s /bin/sh postgres` for `psql` and `pg_rewind`.
 
+## 0. Pre-flight checklist
+
+Do not start section 2 until each of these passes:
+
+- [ ] Share and credentials (method 2): 09-pgbackrest.md section 9.5.5 passes on both `centos-pg1` and `centos-pg2`, including `WRITE-OK`.
+- [ ] Or SFTP (method 6): 09-pgbackrest.md section 9.6b.6 passes on both nodes, including `SHELL-REFUSED`.
+- [ ] Server side: "Verify the Samba setup" or "Verify the SFTP server" in `Linux-Learning/Fresh-Linux-OS-Setup/Sofwares-n-Config.md` passes on `ryzen9`.
+- [ ] `pgbackrest --stanza=<primary-host> check` passes on the primary.
+
 ## 1. Prerequisites
 
 - Repo share on both nodes: **09-pgbackrest.md section 9.5** (method 2). The share is authenticated, so each container needs the `/etc/pgbackrest-smb.cred` credentials file from section 9.5.2 and the mount from section 9.5.3. Guest access is not used.
@@ -67,20 +76,58 @@ The `archive_command` and `restore_command` must use the **primary's stanza** on
 
 1. Stop PostgreSQL and empty the data directory on `<standby-host>` only. Confirm the host first.
 2. Restore as a standby with the pgBackRest command in **09-pgbackrest.md section 9.10.1**, using `<primary-host>` as the stanza.
+
+   Template (run on `<standby-host>`, as `postgres`; the command itself is in 09-pgbackrest.md section 9.10.1):
+
+   ```bash
+   pgbackrest --stanza=<primary-host> --type=standby restore
+   ```
+
+   Replace `<primary-host>` with the primary's host name (for example `centos-pg1`). Use the same stanza name the primary uses, not `<standby-host>`.
 3. Set the connection to the primary in `conf.d/90-replication.conf` on `<standby-host>`:
 
    ```conf
    primary_conninfo = 'host=<primary-host> port=5432 user=replicator application_name=<standby-host>'
    ```
 
-4. Store the replication password for the `postgres` user on `<standby-host>` in `~/.pgpass`:
+4. Add a `replicator` line to `~/.pgpass` for the `postgres` OS user on `<standby-host>`. Append it; do not replace the file, which may hold other lines:
 
-   ```text
-   <primary-host>:5432:*:replicator:<replicator-password>
+   ```bash
+   echo "<primary-host>:5432:*:replicator:<replicator-password>" >> /var/lib/pgsql/.pgpass
+   chown postgres:postgres /var/lib/pgsql/.pgpass
+   chmod 0600 /var/lib/pgsql/.pgpass
    ```
 
-   The file must be mode `0600`.
-5. Start PostgreSQL on `<standby-host>`.
+   The file must have a line whose user field is `replicator`. A line for `postgres` does not help, because `primary_conninfo` connects as `replicator`. Check the fields without printing the password:
+
+   ```bash
+   awk -F: '{print "host=" $1 " port=" $2 " db=" $3 " user=" $4}' /var/lib/pgsql/.pgpass
+   ```
+
+   The output must include `user=replicator`.
+
+   Test the login. It must print `1` with no password prompt:
+
+   ```bash
+   su -s /bin/sh postgres -c "psql -h <primary-host> -U replicator -d postgres -tAc 'SELECT 1'"
+   ```
+
+   If it asks for a password or fails with `password authentication failed`, the password in `.pgpass` does not match the role on `<primary-host>`. Reset it there with `ALTER ROLE replicator PASSWORD '<replicator-password>';`.
+
+5. Start PostgreSQL on `<standby-host>`. If it was already running, restart it, because `primary_conninfo` is read at start.
+
+   ```bash
+   systemctl restart postgresql
+   ```
+
+6. Confirm streaming. The WAL receiver must have one row with status `streaming`:
+
+   ```sql
+   -- <standby-host>
+   SELECT status, sender_host FROM pg_stat_wal_receiver;
+   ```
+
+   If there is no row, read the last lines of the newest file in `/var/log/postgresql/` on `<standby-host>` (`tail -n 50`). `no password supplied` means `.pgpass` has no `replicator` line. `password authentication failed` means the password is wrong.
 
 ## 6. Verify
 

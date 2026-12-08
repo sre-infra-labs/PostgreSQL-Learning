@@ -135,24 +135,38 @@ postgresql_parameters:
   - { option: "autovacuum_analyze_scale_factor", value: "0.1" }
   - { option: "autovacuum_vacuum_cost_limit",  value: "-1" }
   - { option: "max_files_per_process",         value: "4096" }
-  - { option: "logging_collector",             value: "on" }
-  - { option: "log_truncate_on_rotation",      value: "on" }
-  - { option: "log_rotation_age",              value: "1d" }
-  - { option: "log_rotation_size",             value: "0" }
-  - { option: "log_line_prefix",               value: "%t [%p-%l] %r %q%u@%d " }
-  - { option: "log_filename",                  value: "postgresql-%a.log" }
-  - { option: "log_directory",                 value: "{{ postgresql_log_dir }}" }
-  - { option: "log_statement",                 value: "all" }
-  - { option: "log_duration",                  value: "off" }
-  - { option: "log_min_duration_statement",    value: "-1" }
   - { option: "track_io_timing",               value: "on" }
-  - { option: "log_lock_waits",                value: "on" }
-  - { option: "log_temp_files",                value: "0" }
   - { option: "track_activities",              value: "on" }
   - { option: "track_activity_query_size",     value: "4096" }
   - { option: "track_counts",                  value: "on" }
   - { option: "track_functions",               value: "all" }
+
+# -------------------------------------------------------------------
+# Logging (values from Setup-Configuration/config-steps/03-logging.md)
+# Written to conf.d/dba.conf by templates/dba.conf.j2.
+# -------------------------------------------------------------------
+postgresql_logging_parameters:
+  - { option: "logging_collector",             value: "on" }
+  - { option: "log_destination",               value: "stderr" }
+  - { option: "log_directory",                 value: "{{ postgresql_log_dir }}" }
+  - { option: "log_filename",                  value: "postgresql-%Y-%m-%d_%H%M%S.log" }
+  - { option: "log_file_mode",                 value: "0640" }
+  - { option: "log_rotation_age",              value: "1d" }
+  - { option: "log_rotation_size",             value: "50MB" }
+  - { option: "log_truncate_on_rotation",      value: "on" }
+  - { option: "log_line_prefix",               value: "%t [%p]: [%l-1] user=%u,db=%d,app=%a,client=%h " }
+  - { option: "log_min_messages",              value: "warning" }
+  - { option: "log_min_error_statement",       value: "error" }
+  - { option: "log_lock_waits",                value: "on" }
+  - { option: "deadlock_timeout",              value: "5s" }
+  - { option: "log_temp_files",                value: "20MB" }
   - { option: "log_checkpoints",               value: "on" }
+  - { option: "log_connections",               value: "on" }
+  - { option: "log_disconnections",            value: "on" }
+  - { option: "log_min_duration_statement",    value: "500" }
+  - { option: "log_min_duration_sample",       value: "100" }
+  - { option: "log_statement_sample_rate",     value: "0.8" }
+  - { option: "log_transaction_sample_rate",   value: "0.5" }
 
 postgresql_shared_preload_libraries: "pg_stat_statements,pg_cron"
 

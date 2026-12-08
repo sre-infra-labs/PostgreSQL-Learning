@@ -1,7 +1,7 @@
 # {{ ansible_managed }}
 # All playbook-managed PostgreSQL settings. Edit values in roles/pg_standalone/defaults/main.yml.
 # listen_addresses stays in postgresql.conf.
-{% for p in postgresql_parameters + postgresql_extension_parameters + pgbackrest_postgresql_parameters %}
+{% for p in postgresql_parameters + postgresql_logging_parameters + postgresql_extension_parameters + pgbackrest_postgresql_parameters %}
 {% if p.option != 'listen_addresses' %}
 {{ p.option }} = '{{ p.value }}'
 {% endif %}

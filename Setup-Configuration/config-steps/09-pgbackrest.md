@@ -40,6 +40,7 @@ Replace the placeholders:
 | 1 | Local directory on the same PostgreSQL host | `/var/lib/pgbackrest` | Yes, if the path is a volume |
 | 2 | SMB share on the KVM host `ryzen9`, authenticated with a credentials file, mounted on the PostgreSQL host | `/mnt/pgbackrest-repo/pgbackrest_backups` (on `ryzen9`: `/stale-storage/share-stalestorage/pgbackrest_backups`) | Yes, with a CIFS mount inside the container |
 | 3 | SSH to the KVM host `ryzen9` (pgbackrest runs on both ends) | `/stale-storage/share-stalestorage/pgbackrest_backups` on `ryzen9` | **No.** It needs passwordless SSH in both directions for the `postgres` user, so use methods 2, 4, or 5 in containers. |
+| 6 | SFTP to the KVM host `ryzen9` (OpenSSH SFTP subsystem only; pgbackrest runs on the PostgreSQL host only) | `/stale-storage/ftp-stalestorage/pgbackrest` on `ryzen9` | Yes, with the key and `known_hosts` files in the container. No CIFS mount needed. |
 | 4 | Amazon S3 with an access key and secret key | `s3://<bucket>/pgbackrest` | Yes |
 | 5 | Amazon S3 with IAM Roles Anywhere (no stored keys) | `s3://<bucket>/pgbackrest` | Yes, if the certificate files are mounted |
 
@@ -52,7 +53,7 @@ Only one method is active per stanza. For a second copy, add `repo2-*` options (
 ```bash
 sudo apt update && sudo apt install -y pgbackrest      # Ubuntu/Debian
 sudo dnf install -y pgbackrest                         # RHEL/Fedora
-sudo dnf install -y libssh2                           # RHEL: required by pgbackrest >= 2.55
+sudo dnf install -y pgdg-libssh2                       # RHEL/CentOS 9 with PGDG: libssh2 is not in the base repos; pgbackrest pulls it in automatically
 pgbackrest version
 ```
 
@@ -125,7 +126,7 @@ The repo is the `pgbackrest_backups` folder inside the share. The PostgreSQL hos
 
 > **Run on:** ryzen9 (once; needs sudo)
 
-Create the `pgbackrest` Samba user and the group-writable repo folder. The steps are in [Linux-Learning/Fresh-Linux-OS-Setup/Sofwares-n-Config.md](../../../Linux-Learning/Fresh-Linux-OS-Setup/Sofwares-n-Config.md), section "Shared Folders (samba) when using Ubuntu-Mate-Desktop", under "Service account for backup clients". Use the Samba password from there in step 9.5.2.
+Create the `pgbackrest` Samba user and the group-writable repo folder. The repo folder must be group `sambashare`, mode `2775`, with an access ACL giving `sambashare` `rwx`, not only a default ACL. The steps are in [Linux-Learning/Fresh-Linux-OS-Setup/Sofwares-n-Config.md](../../../Linux-Learning/Fresh-Linux-OS-Setup/Sofwares-n-Config.md), section "Shared Folders (samba) when using Ubuntu-Mate-Desktop", under "Service account for backup clients". Use the Samba password from there in step 9.5.2.
 
 #### 9.5.2 Credentials file on the PostgreSQL host
 
@@ -182,6 +183,35 @@ repo1-path=/mnt/pgbackrest-repo/pgbackrest_backups
 - `Permission denied` on writes: check the folder on `ryzen9` (`ls -ld` should show group `sambashare` and mode `drwxrwsr-x`) and that `pgbackrest` is in the group.
 - Containers: the mount and `/etc/fstab` entry live in the container's writable layer. Repeat 9.5.2 and 9.5.3 after a container recreate.
 
+#### 9.5.5 Verification (method 2)
+
+Run on `ryzen9` first. The repo folder must show `sambashare` with write permission for the group:
+
+```bash
+stat -c '%a %U:%G %n' /stale-storage/share-stalestorage/pgbackrest_backups   # 2775 <uid> sambashare
+getfacl -p /stale-storage/share-stalestorage/pgbackrest_backups | grep -E '^group:sambashare|^group::'   # group:sambashare rwx, group:: r-x or rwx
+smbclient //127.0.0.1/share-stalestorage -U pgbackrest -c 'put /etc/hostname pgbackrest_backups/_wtest_ryzen; del pgbackrest_backups/_wtest_ryzen' >/dev/null 2>&1 && echo SMB-WRITE-OK   # SMB-WRITE-OK
+```
+
+Then run the rest on the PostgreSQL host. Each line has the expected result in its comment:
+
+```bash
+findmnt -t cifs /mnt/pgbackrest-repo                                     # target /mnt/pgbackrest-repo, source //ryzen9/share-stalestorage
+grep -E 'pgbackrest-repo.*cifs' /proc/mounts | grep -o 'mfsymlinks'      # mfsymlinks
+stat -c '%a %U:%G %n' /etc/pgbackrest-smb.cred                           # 600 root:root
+sudo -u postgres sh -c 'echo x > /mnt/pgbackrest-repo/pgbackrest_backups/_wtest && rm /mnt/pgbackrest-repo/pgbackrest_backups/_wtest && echo WRITE-OK'   # WRITE-OK
+smbclient -L //ryzen9 -U pgbackrest -c 'ls' >/dev/null 2>&1 && echo SMB-LOGIN-OK   # SMB-LOGIN-OK (asks for the Samba password; fails if the file is wrong)
+```
+
+After the stanza exists (section 9.9.2), check the repo itself:
+
+```bash
+sudo -u postgres pgbackrest --stanza=<hostname> check                   # exit 0, "check command end: completed successfully"
+sudo -u postgres pgbackrest --stanza=<hostname> info                    # lists the stanza and its backups
+```
+
+The server side of this method is checked in `Linux-Learning/Fresh-Linux-OS-Setup/Sofwares-n-Config.md` ("Verify the Samba setup").
+
 ### 9.6 Method 3: SSH to `ryzen9` (pgbackrest on both hosts)
 
 pgBackRest runs on both hosts and talks over its own SSH channel. The `postgres` user on the PostgreSQL host and the `postgres` user on `ryzen9` must trust each other's keys in **both directions**. There is no mount point in this method.
@@ -189,7 +219,7 @@ pgBackRest runs on both hosts and talks over its own SSH channel. The `postgres`
 Requirements:
 
 - The same pgbackrest version on both hosts, including the patch level (for example `2.58.0`). A mismatch makes the remote process fail when the connection opens. Check with `pgbackrest version` on each host.
-- `libssh2` on the PostgreSQL host (RHEL: `sudo dnf install -y libssh2`).
+- `libssh2` on the PostgreSQL host. On RHEL/CentOS 9 with PGDG, the package is `pgdg-libssh2` (`sudo dnf install -y pgdg-libssh2`); it is installed automatically with pgbackrest from PGDG. Check with `ldd $(command -v pgbackrest) | grep ssh`, which must show `libssh2.so.1`.
 - Name resolution for `ryzen9` on the PostgreSQL host: `echo "192.168.100.1 ryzen9" | sudo tee -a /etc/hosts`.
 - The SSH key exchange below.
 
@@ -279,6 +309,99 @@ sudo install -d -o postgres -g postgres -m 0750 /var/log/pgbackrest /var/spool/p
 Replace `<hostname>` with the stanza name used by the PostgreSQL host. The empty section tells the `ryzen9` side which stanza it serves.
 
 Do not run `stanza-create` on `ryzen9`. Run it from the PostgreSQL host (section 9.9.2).
+
+### 9.6b Method 6: SFTP to `ryzen9` (pgbackrest on the PostgreSQL host only)
+
+The repo is on `ryzen9` at `/stale-storage/ftp-stalestorage/pgbackrest`. pgBackRest connects with SFTP over SSH and reads and writes files directly. Nothing extra runs on `ryzen9` except the OpenSSH server. This differs from method 3 (section 9.6), which runs a pgbackrest process on `ryzen9`, so the two hosts do not need matching pgbackrest versions.
+
+Server setup on `ryzen9` (user `pgbackrest-sftp`, folder, sshd rules, firewall): [Linux-Learning/Fresh-Linux-OS-Setup/Sofwares-n-Config.md](../../../Linux-Learning/Fresh-Linux-OS-Setup/Sofwares-n-Config.md), section "SFTP server for pgBackRest repo (ryzen9, Ubuntu)".
+
+Requirements:
+
+- `libssh2` on the PostgreSQL host. On RHEL/CentOS 9 with PGDG, the package is `pgdg-libssh2` (`sudo dnf install -y pgdg-libssh2`); it is installed automatically with pgbackrest from PGDG. Check with `ldd $(command -v pgbackrest) | grep ssh`, which must show `libssh2.so.1`.
+- Name resolution for `ryzen9` on the PostgreSQL host (or use the IP `192.168.100.1` in the config).
+
+#### 9.6b.1 Client key
+
+> **Run on:** PostgreSQL host (container shell as `root`)
+
+```bash
+install -d -m 0700 -o postgres -g postgres /var/lib/pgsql/.ssh
+su -s /bin/sh postgres -c 'ssh-keygen -t ed25519 -N "" -f /var/lib/pgsql/.ssh/id_ed25519_pgbackrest -C "postgres@$(hostname) pgbackrest"'
+cat /var/lib/pgsql/.ssh/id_ed25519_pgbackrest.pub
+```
+
+Paste the printed `.pub` line into `/etc/ssh/authorized_keys/pgbackrest-sftp` on `ryzen9`, as shown in the Sofwares section.
+
+The private key stays on the PostgreSQL host, mode `0600`, owned by `postgres`. Do not copy it to another machine.
+
+#### 9.6b.2 Trust the ryzen9 host key
+
+> **Run on:** PostgreSQL host (container shell as `root`)
+
+Compare the fingerprint with the one `ryzen9` prints in step 8 of the Sofwares section before you accept it:
+
+```bash
+su -s /bin/sh postgres -c 'ssh-keyscan -t ed25519 192.168.100.1 >> /var/lib/pgsql/.ssh/known_hosts'
+su -s /bin/sh postgres -c 'ssh-keygen -lf /var/lib/pgsql/.ssh/known_hosts'
+chmod 0600 /var/lib/pgsql/.ssh/known_hosts
+```
+
+The fingerprint from `ssh-keygen -lf` must match the one on `ryzen9`. Check that before continuing.
+
+#### 9.6b.3 PostgreSQL host config
+
+> **Run on:** PostgreSQL host
+
+```ini
+[global]
+repo1-type=sftp
+repo1-sftp-host=192.168.100.1
+repo1-sftp-host-user=pgbackrest-sftp
+repo1-sftp-private-key-file=/var/lib/pgsql/.ssh/id_ed25519_pgbackrest
+repo1-sftp-host-key-check-type=strict
+repo1-path=/stale-storage/ftp-stalestorage/pgbackrest
+```
+
+Use the common `[global]` block from section 9.3 for the other shared settings. Do not set `repo1-host` or `repo1-type=posix` with this method. Confirm the option names with `pgbackrest help --all` on your version.
+
+#### 9.6b.4 Stanza and first backup
+
+> **Run on:** PostgreSQL host, as `postgres`
+
+```bash
+pgbackrest --stanza=<hostname> stanza-create
+pgbackrest --stanza=<hostname> check
+pgbackrest --stanza=<hostname> --type=full backup
+pgbackrest --stanza=<hostname> info
+```
+
+Use the PostgreSQL host name as the stanza, as in section 9.1. In a replication pair, the stanza is the primary's name on both nodes (see the replication guide).
+
+#### 9.6b.5 Troubleshooting
+
+| Symptom | Check |
+| ------- | ----- |
+| `Permission denied (publickey)` | The `.pub` line is in `/etc/ssh/authorized_keys/pgbackrest-sftp` on `ryzen9`. Run `sudo sshd -T -C user=pgbackrest-sftp,host=ryzen9,addr=192.168.100.1` and confirm `forcecommand internal-sftp`. |
+| `Host key verification failed` | `known_hosts` on the PostgreSQL host does not match `ryzen9`. Repeat 9.6b.2 after checking the fingerprint. |
+| `Connection refused` or timeout from a container | The firewall on `ryzen9` allows port 22 from `172.18.0.0/16` (Sofwares section). |
+| Write errors | `ls -ld /stale-storage/ftp-stalestorage/pgbackrest` on `ryzen9` must show owner `pgbackrest-sftp`. |
+
+#### 9.6b.6 Verification (method 6)
+
+Run on the PostgreSQL host:
+
+```bash
+stat -c '%a %U:%G %n' /var/lib/pgsql/.ssh/id_ed25519_pgbackrest          # 600 postgres:postgres
+ssh-keygen -lf /var/lib/pgsql/.ssh/id_ed25519_pgbackrest.pub             # the key that is in ryzen9 authorized_keys
+su -s /bin/sh postgres -c 'ssh-keygen -F 192.168.100.1 -f /var/lib/pgsql/.ssh/known_hosts' >/dev/null && echo KNOWN-HOST-OK   # KNOWN-HOST-OK
+su -s /bin/sh postgres -c 'sftp -b - -i /var/lib/pgsql/.ssh/id_ed25519_pgbackrest pgbackrest-sftp@192.168.100.1' <<< 'ls pgbackrest'   # lists the repo folder
+su -s /bin/sh postgres -c 'ssh -i /var/lib/pgsql/.ssh/id_ed25519_pgbackrest -o BatchMode=yes pgbackrest-sftp@192.168.100.1 echo SHELL' || echo SHELL-REFUSED   # SHELL-REFUSED
+su -s /bin/sh postgres -c 'pgbackrest --stanza=<hostname> check'          # exit 0
+su -s /bin/sh postgres -c 'pgbackrest --stanza=<hostname> info'           # lists the stanza and its backups
+```
+
+Server-side checks (sshd rules, folder owner, firewall) are in `Linux-Learning/Fresh-Linux-OS-Setup/Sofwares-n-Config.md` ("Verify the SFTP server").
 
 ### 9.7 Method 4: S3 with access key and secret key
 
