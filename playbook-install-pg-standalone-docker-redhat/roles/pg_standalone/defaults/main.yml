@@ -109,6 +109,7 @@ postgresql_pg_hba:
 # PostgreSQL parameters (for standalone)
 # -------------------------------------------------------------------
 postgresql_parameters:
+  - { option: "listen_addresses",              value: "*" }
   - { option: "max_connections",               value: "200" }
   - { option: "superuser_reserved_connections", value: "5" }
   - { option: "password_encryption",           value: "{{ postgresql_password_encryption_algorithm }}" }
@@ -164,7 +165,7 @@ postgresql_extension_parameters:
 # -------------------------------------------------------------------
 # Backup settings (pgBackRest)
 # -------------------------------------------------------------------
-pgbackrest_stanza_name: "default"
+pgbackrest_stanza_name: "{{ inventory_hostname }}"
 pgbackrest_repo_path: "/var/lib/pgbackrest"
 pgbackrest_repo1_type: "posix"
 pgbackrest_repo1_retention_full: 7

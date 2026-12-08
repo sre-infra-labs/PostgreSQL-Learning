@@ -1,82 +1,677 @@
 ## 9. Backups with pgBackRest
 
-For backup, we use `/vm-storage-02/pgbackrest/<pg-server-hostname>` as the repo path. This is a Samba shared directory.
+This is the single reference for pgBackRest setup in this repo. Other files that used to hold pgBackRest details now point here.
 
-### 9.1 Install
+### 9.0 Standards used everywhere
+
+| Item | Standard |
+| ---- | -------- |
+| Config file | `/etc/pgbackrest/pgbackrest.conf`, owner `postgres`. Mode `0644` for methods 1, 2, 3, and 5 (no secrets, same as the working `sqlred` setup). Mode `0600` for method 4, which holds the access key secret. |
+| Stanza name | The **hostname of the PostgreSQL host** (for example `sqlred`). Use the same name in `archive_command`, `restore_command`, and every pgbackrest command. |
+| Log directory | `/var/log/pgbackrest` (owner `postgres`, mode `0750`) |
+| Spool directory | `/var/spool/pgbackrest` (owner `postgres`, mode `0750`), used with `archive-async=y` |
+| Full retention | `repo1-retention-full=2` |
+| Differential retention | `repo1-retention-diff=7` |
+| Backup schedule | Sunday full, Monday–Saturday differential, daily `check` (section 9.9) |
+
+pgBackRest creates `backup/<stanza>` and `archive/<stanza>` folders under `repo1-path`. Because the stanza is the host name, each host's backups land in a folder named after that host. Do not use `default` or `main` as a stanza name.
+
+### Where to run each command
+
+Each code block starts with a **Run on** line. Use these host names:
+
+- **PostgreSQL host** (the VM or server running PostgreSQL; for a container, open a shell in it first: `docker exec -it <container> bash`, or `podman exec -it <container> bash`)
+- **ryzen9** (KVM host and repo host, Ubuntu)
+- **Admin workstation** (the machine where you create the CA and certificates; never copy `ca.key` to a database host)
+- **AWS console** (IAM or S3 web UI). Do not run this in a shell; paste the JSON into the console.
+- **Patroni config** (set in `patroni.yml` on the cluster; Patroni applies it through the DCS)
+
+Method 2 (SMB) uses the `ryzen9` share that already exists. Method 5 uses the admin workstation only to create the certificates.
+
+Replace the placeholders:
+
+- `<hostname>`: the PostgreSQL host name, which is also the stanza name.
+- `<ver>` and `<cluster>`: the major version and cluster name. Ubuntu/Debian data directory: `/var/lib/postgresql/<ver>/<cluster>`. RHEL data directory: `/var/lib/pgsql/<ver>/data`.
+
+### 9.1 Choose a repository method
+
+| # | Method | Repo location | Works in Docker containers? |
+| - | ------ | ------------- | --------------------------- |
+| 1 | Local directory on the same PostgreSQL host | `/var/lib/pgbackrest` | Yes, if the path is a volume |
+| 2 | SMB share on the KVM host `ryzen9`, mounted on the PostgreSQL host (working on `sqlred`) | `/mnt/pgbackrest-repo/pgbackrest_backups` (on `ryzen9`: `/stale-storage/share-stalestorage/pgbackrest_backups`) | Yes, with a CIFS mount inside the container |
+| 3 | SSH to the KVM host `ryzen9` (pgbackrest runs on both ends) | `/stale-storage/share-stalestorage/pgbackrest_backups` on `ryzen9` | **No.** It needs passwordless SSH in both directions for the `postgres` user, so use methods 2, 4, or 5 in containers. |
+| 4 | Amazon S3 with an access key and secret key | `s3://<bucket>/pgbackrest` | Yes |
+| 5 | Amazon S3 with IAM Roles Anywhere (no stored keys) | `s3://<bucket>/pgbackrest` | Yes, if the certificate files are mounted |
+
+Only one method is active per stanza. For a second copy, add `repo2-*` options (see section 9.10).
+
+### 9.2 Install
+
+> **Run on:** PostgreSQL host
 
 ```bash
 sudo apt update && sudo apt install -y pgbackrest      # Ubuntu/Debian
 sudo dnf install -y pgbackrest                         # RHEL/Fedora
+sudo dnf install -y libssh2                           # RHEL: required by pgbackrest >= 2.55
+pgbackrest version
 ```
 
-### 9.2 Create the repo directory on the Samba share
+For method 3 the pgbackrest version must be **identical** on the PostgreSQL host and on `ryzen9`, including the patch level. A mismatch makes the remote process fail when the connection opens.
+
+Create the shared directories and the config file (every method):
+
+> **Run on:** PostgreSQL host
 
 ```bash
-sudo mkdir -p /vm-storage-02/pgbackrest/$(hostname)
-sudo chown -R postgres:postgres /vm-storage-02/pgbackrest/$(hostname)
-sudo chmod 0750 /vm-storage-02/pgbackrest/$(hostname)
+sudo install -d -o postgres -g postgres -m 0750 /var/log/pgbackrest
+sudo install -d -o postgres -g postgres -m 0750 /var/spool/pgbackrest
+sudo install -d -m 0755 /etc/pgbackrest
+sudo touch /etc/pgbackrest/pgbackrest.conf
+sudo chown postgres:postgres /etc/pgbackrest/pgbackrest.conf
+sudo chmod 0644 /etc/pgbackrest/pgbackrest.conf    # 0600 for method 4 (secret key in file)
 ```
 
-Samba mount notes are in `book--learn-postgres/chp19-useful-tools-n-extensions.md` (section "Samba Shared Directory for pgbackrest of remote PostgreSQL Servers").
+### 9.3 Common `[global]` block
 
-### 9.3 Create `/etc/pgbackrest/pgbackrest.conf`
+Every method starts from this block. Add the method-specific repo lines from sections 9.4 to 9.8.
+
+> **Run on:** PostgreSQL host
 
 ```ini
 [global]
-repo1-path=/vm-storage-02/pgbackrest/<pg-server-hostname>
-repo1-retention-full=2
-repo1-retention-diff=6
 start-fast=y
+archive-async=y
+spool-path=/var/spool/pgbackrest
+process-max=2
+compress-type=zst
+log-path=/var/log/pgbackrest
 log-level-console=info
 log-level-file=detail
-log-path=/var/log/pgbackrest
-process-max=2
+repo1-retention-full=2
+repo1-retention-diff=7
 
-[main]
+[<hostname>]
 pg1-path=/var/lib/postgresql/<ver>/<cluster>
 pg1-port=5432
 pg1-user=postgres
 ```
 
-```bash
-sudo mkdir -p /var/log/pgbackrest
-sudo chown postgres:postgres /var/log/pgbackrest
-sudo mkdir -p /etc/pgbackrest
-sudo nano /etc/pgbackrest/pgbackrest.conf
-sudo chown postgres:postgres /etc/pgbackrest/pgbackrest.conf
-sudo chmod 0640 /etc/pgbackrest/pgbackrest.conf
+On RHEL, set `pg1-path=/var/lib/pgsql/<ver>/data`.
+
+### 9.4 Method 1: Local repository on the same host
+
+> **Run on:** PostgreSQL host
+
+```ini
+[global]
+repo1-path=/var/lib/pgbackrest
 ```
 
-### 9.4 Enable WAL archiving in `conf.d/dba.conf`
+Create the directory:
+
+> **Run on:** PostgreSQL host
+
+```bash
+sudo install -d -o postgres -g postgres -m 0750 /var/lib/pgbackrest
+```
+
+### 9.5 Method 2: SMB share from `ryzen9` (no SSH, guest access)
+
+This is the setup that is running on `sqlred`. `ryzen9` exports `/stale-storage/share-stalestorage` as the Samba share `share-stalestorage`, with guest access. The repo is the `pgbackrest_backups` folder inside that share.
+
+Mount it on the PostgreSQL host (once):
+
+> **Run on:** PostgreSQL host
+
+```bash
+sudo dnf install -y cifs-utils          # Ubuntu/Debian: sudo apt install -y cifs-utils
+sudo mkdir -p /mnt/pgbackrest-repo
+sudo mount -t cifs //ryzen9/share-stalestorage /mnt/pgbackrest-repo \
+  -o guest,uid=postgres,gid=postgres,dir_mode=0755,file_mode=0644,nobrl,mfsymlinks
+sudo -u postgres sh -c 'touch /mnt/pgbackrest-repo/test && rm /mnt/pgbackrest-repo/test && echo WRITE-OK'
+sudo -u postgres mkdir -p /mnt/pgbackrest-repo/pgbackrest_backups
+```
+
+`mfsymlinks` is required: pgbackrest creates a `latest` symlink after each backup, and CIFS needs this option to emulate symlinks.
+
+Make the mount permanent. Add this line to `/etc/fstab`:
+
+> **Run on:** PostgreSQL host
+
+```text
+//ryzen9/share-stalestorage  /mnt/pgbackrest-repo  cifs  guest,uid=postgres,gid=postgres,dir_mode=0755,file_mode=0644,nobrl,mfsymlinks,_netdev  0  0
+```
+
+Then run `sudo systemctl daemon-reload && sudo mount -a`.
+
+Repo lines for `/etc/pgbackrest/pgbackrest.conf`:
+
+> **Run on:** PostgreSQL host
+
+```ini
+[global]
+repo1-path=/mnt/pgbackrest-repo/pgbackrest_backups
+```
+
+The folder on `ryzen9` must be writable for the guest mapping. The ownership and ACL steps are in [playbook-convert-standalone-2-patroni-cluster/Convert-a-Standalone-to-a-Patroni-Cluster--RHEL.md](../../playbook-convert-standalone-2-patroni-cluster/Convert-a-Standalone-to-a-Patroni-Cluster--RHEL.md) (around the `pgbackrest_backups` setup).
+
+### 9.6 Method 3: SSH to `ryzen9` (pgbackrest on both hosts)
+
+pgBackRest runs on both hosts and talks over its own SSH channel. The `postgres` user on the PostgreSQL host and the `postgres` user on `ryzen9` must trust each other's keys in **both directions**. There is no mount point in this method.
+
+Requirements:
+
+- The same pgbackrest version on both hosts, including the patch level (for example `2.58.0`). A mismatch makes the remote process fail when the connection opens. Check with `pgbackrest version` on each host.
+- `libssh2` on the PostgreSQL host (RHEL: `sudo dnf install -y libssh2`).
+- Name resolution for `ryzen9` on the PostgreSQL host: `echo "192.168.100.1 ryzen9" | sudo tee -a /etc/hosts`.
+- The SSH key exchange below.
+
+#### 9.6.1 PostgreSQL host config
+
+> **Run on:** PostgreSQL host
+
+```ini
+[global]
+repo1-host=ryzen9
+repo1-host-user=postgres
+repo1-path=/stale-storage/share-stalestorage/pgbackrest_backups
+repo1-retention-full=2
+repo1-retention-diff=7
+log-path=/var/log/pgbackrest
+log-level-console=info
+log-level-file=detail
+```
+
+Use the common `[global]` block from section 9.3 for `spool-path` and the other shared settings. Do not set `pg1-host` on the `ryzen9` side.
+
+#### 9.6.2 SSH key exchange (both directions)
+
+On the PostgreSQL host, as `postgres`:
+
+> **Run on:** PostgreSQL host
+
+```bash
+sudo -u postgres mkdir -p /var/lib/postgresql/.ssh
+sudo -u postgres chmod 0700 /var/lib/postgresql/.ssh
+sudo -u postgres ssh-keygen -t ed25519 -N "" \
+  -f /var/lib/postgresql/.ssh/id_ed25519 -C "postgres@$(hostname)"
+sudo -u postgres ssh-copy-id -i /var/lib/postgresql/.ssh/id_ed25519.pub postgres@ryzen9
+sudo -u postgres ssh postgres@ryzen9 "hostname && id"          # PostgreSQL host -> ryzen9
+```
+
+On `ryzen9`, as `postgres`:
+
+> **Run on:** ryzen9
+
+```bash
+sudo mkdir -p /var/lib/postgresql/.ssh
+sudo chmod 0700 /var/lib/postgresql/.ssh
+sudo chown postgres:postgres /var/lib/postgresql/.ssh
+sudo -u postgres ssh-keygen -t ed25519 -N "" \
+  -f /var/lib/postgresql/.ssh/id_ed25519 -C "postgres@ryzen9"
+sudo -u postgres ssh-copy-id -i /var/lib/postgresql/.ssh/id_ed25519.pub postgres@<PG_HOST_IP>
+sudo -u postgres ssh postgres@<PG_HOST_IP> "hostname && id"   # ryzen9 -> PostgreSQL host
+```
+
+#### 9.6.3 `ryzen9` repository host setup
+
+Run on `ryzen9` (Ubuntu). `ryzen9` only needs `repo1-path`; it does not set `pg1-host` or `pg1-path`, because the PostgreSQL host does the connection.
+
+> **Run on:** ryzen9
+
+```bash
+sudo apt-get install -y pgbackrest
+
+sudo mkdir -p /etc/pgbackrest
+sudo tee /etc/pgbackrest/pgbackrest.conf > /dev/null << 'EOF'
+[global]
+repo1-path=/stale-storage/share-stalestorage/pgbackrest_backups
+log-path=/var/log/pgbackrest
+spool-path=/var/spool/pgbackrest
+
+[<hostname>]
+EOF
+sudo chmod 755 /etc/pgbackrest/
+sudo chmod 644 /etc/pgbackrest/pgbackrest.conf
+
+# Repo directory, owned by postgres
+sudo mkdir -p /stale-storage/share-stalestorage/pgbackrest_backups
+sudo chown postgres:postgres /stale-storage/share-stalestorage/pgbackrest_backups
+sudo chmod 0755 /stale-storage/share-stalestorage/pgbackrest_backups
+
+# Named group ACL: pgbackrest's chmod calls do not remove named group entries.
+sudo groupadd pgbackup-readers
+sudo usermod -aG pgbackup-readers <your-user>      # repeat for other users as needed
+sudo setfacl -R    -m g:pgbackup-readers:rx /stale-storage/share-stalestorage/pgbackrest_backups
+sudo setfacl -R -d -m g:pgbackup-readers:rx /stale-storage/share-stalestorage/pgbackrest_backups
+
+# Log and spool directories
+sudo install -d -o postgres -g postgres -m 0750 /var/log/pgbackrest /var/spool/pgbackrest
+```
+
+Replace `<hostname>` with the stanza name used by the PostgreSQL host. The empty section tells the `ryzen9` side which stanza it serves.
+
+Do not run `stanza-create` on `ryzen9`. Run it from the PostgreSQL host (section 9.9.2).
+
+### 9.7 Method 4: S3 with access key and secret key
+
+Create the bucket and an IAM user (`pgbackrest-user`) with this policy. Replace `mys3bucketname` with your bucket name. The policy limits access to the `pgbackrest/` prefix:
+
+> **Run on:** AWS console (paste the JSON, do not run it in a shell)
+
+```json
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Effect": "Allow",
+            "Action": ["s3:ListBucket"],
+            "Resource": "arn:aws:s3:::mys3bucketname",
+            "Condition": {
+                "StringLike": {
+                    "s3:prefix": ["pgbackrest", "pgbackrest/*"]
+                }
+            }
+        },
+        {
+            "Effect": "Allow",
+            "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+            "Resource": "arn:aws:s3:::mys3bucketname/pgbackrest/*"
+        }
+    ]
+}
+```
+
+Save the policy as `pgbackrest-s3-policy` and attach it to the user. In the bucket, enable SSE-S3 encryption and keep Block Public Access on.
+
+Repo lines for `/etc/pgbackrest/pgbackrest.conf`. The secret key is kept in this file, as agreed, and the file is mode `0600`:
+
+> **Run on:** PostgreSQL host
+
+```ini
+[global]
+repo1-type=s3
+repo1-s3-bucket=<BUCKET>
+repo1-s3-endpoint=s3.<REGION>.amazonaws.com
+repo1-s3-region=<REGION>
+repo1-s3-uri-style=path
+repo1-path=/pgbackrest
+repo1-s3-key=<AWS_ACCESS_KEY_ID>
+repo1-s3-key-secret=<AWS_SECRET_ACCESS_KEY>
+```
+
+Example: `<REGION>` = `ap-south-1`, `<BUCKET>` = `mys3bucketname`.
+
+### 9.8 Method 5: S3 with IAM Roles Anywhere (no stored keys)
+
+The PostgreSQL host gets short-lived credentials from an X.509 certificate. No access key or secret is stored.
+
+#### 9.8.1 AWS objects
+
+1. **Trust anchor:** IAM → Roles Anywhere → Trust anchors → Create. Use an AWS Private CA, or upload your own CA certificate (`ca.crt`) as an external bundle. Note the ARN as `TRUST_ANCHOR_ARN`.
+2. **Role:** IAM → Roles → Create role → Custom trust policy. Replace `<TRUST_ANCHOR_ARN>` and list each PostgreSQL host name in the `x509Subject/CN` array. Attach `pgbackrest-s3-policy` (section 9.7) and name the role `pgbackrest-onprem-role`. Note the ARN as `ROLE_ARN`.
+
+> **Run on:** AWS console (paste the JSON, do not run it in a shell)
+
+```json
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Effect": "Allow",
+            "Principal": {"Service": "rolesanywhere.amazonaws.com"},
+            "Action": ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"],
+            "Condition": {
+                "ArnEquals": {"aws:SourceArn": "<TRUST_ANCHOR_ARN>"},
+                "StringEquals": {
+                    "aws:PrincipalTag/x509Subject/CN": ["sqlred", "pgnode02"]
+                }
+            }
+        }
+    ]
+}
+```
+
+The CN list must match the hostnames (stanza names) in use. Add an entry for each new PostgreSQL host.
+
+3. **Profile:** IAM → Roles Anywhere → Profiles → Create. Name it `pgbackrest-profile`, attach `pgbackrest-onprem-role`, and set the session duration to `3600`. Note the ARN as `PROFILE_ARN`.
+
+#### 9.8.2 Certificates
+
+Create your own CA with OpenSSL. The steps are in the Linux-Learning repo, `Fresh-Linux-OS-Setup/Sofwares-n-Config.md` ("Create your own CA with OpenSSL").
+
+Issue one client certificate per PostgreSQL host. Run this on the admin machine, not on the database host:
+
+> **Run on:** Admin workstation
+
+```bash
+NODE=sqlred   # the PostgreSQL host name (= stanza name)
+
+cat > client-ext.cnf <<'EOF'
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=clientAuth
+EOF
+
+openssl req -new -newkey rsa:2048 -nodes -keyout "${NODE}.key" -out "${NODE}.csr" -subj "/CN=${NODE}"
+openssl x509 -req -in "${NODE}.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 365 -sha256 -extfile client-ext.cnf -out "${NODE}.crt"
+openssl verify -CAfile ca.crt "${NODE}.crt"
+```
+
+Copy `${NODE}.crt`, `${NODE}.key`, and `ca.crt` to the PostgreSQL host. Never copy `ca.key`:
+
+> **Run on:** PostgreSQL host
+
+```bash
+sudo install -d -o postgres -g postgres -m 0700 /etc/pgbackrest/certs
+sudo cp "${NODE}.crt" "${NODE}.key" ca.crt /etc/pgbackrest/certs/
+sudo chown -R postgres:postgres /etc/pgbackrest/certs
+sudo chmod 600 "/etc/pgbackrest/certs/${NODE}.key"
+```
+
+Certificates expire after 365 days. Renew them before they do.
+
+#### 9.8.3 Software on the PostgreSQL host
+
+> **Run on:** PostgreSQL host
+
+```bash
+curl -fsSL https://awscli.amazonaws.com/v2/install.sh | sudo bash -s -- --system
+sudo curl -o /usr/local/bin/aws_signing_helper \
+  https://rolesanywhere.amazonaws.com/releases/1.8.6/X86_64/Linux/Amzn2023/aws_signing_helper
+sudo chmod 0755 /usr/local/bin/aws_signing_helper
+aws_signing_helper version
+```
+
+The helper is also on the [rolesanywhere credential-helper releases page](https://github.com/aws/rolesanywhere-credential-helper/releases).
+
+Create the `pgbackrest` AWS profile in the `postgres` user's `~/.aws/config`. The `credential_process` line must be **one line**, because AWS config files do not support `\` continuation:
+
+> **Run on:** PostgreSQL host
+
+```bash
+PG_HOME=$(getent passwd postgres | cut -d: -f6)
+sudo -u postgres install -d -m 0700 "${PG_HOME}/.aws"
+sudo tee "${PG_HOME}/.aws/config" > /dev/null <<EOF
+[profile pgbackrest]
+region = <REGION>
+credential_process = /usr/local/bin/aws_signing_helper credential-process --certificate /etc/pgbackrest/certs/<NODE>.crt --private-key /etc/pgbackrest/certs/<NODE>.key --trust-anchor-arn <TRUST_ANCHOR_ARN> --profile-arn <PROFILE_ARN> --role-arn <ROLE_ARN>
+EOF
+sudo chown postgres:postgres "${PG_HOME}/.aws/config"
+sudo chmod 600 "${PG_HOME}/.aws/config"
+
+sudo -u postgres aws sts get-caller-identity --profile pgbackrest
+```
+
+pgBackRest does not run `credential_process` itself, so use a wrapper. Create `/usr/local/bin/pgbackrest-s3.sh`:
+
+> **Run on:** PostgreSQL host
+
+```bash
+sudo tee /usr/local/bin/pgbackrest-s3.sh > /dev/null <<'EOF'
+#!/bin/bash
+set -euo pipefail
+eval "$(aws configure export-credentials --profile pgbackrest --format env)"
+exec pgbackrest "$@"
+EOF
+sudo chmod 755 /usr/local/bin/pgbackrest-s3.sh
+```
+
+Repo lines for `/etc/pgbackrest/pgbackrest.conf`. There are no key lines:
+
+> **Run on:** PostgreSQL host
+
+```ini
+[global]
+repo1-type=s3
+repo1-s3-bucket=<BUCKET>
+repo1-s3-endpoint=s3.<REGION>.amazonaws.com
+repo1-s3-region=<REGION>
+repo1-s3-uri-style=path
+repo1-path=/pgbackrest
+```
+
+Every pgBackRest command for this method runs through the wrapper, as `postgres`, including the scheduled jobs. Credentials last one hour, and each run fetches new ones:
+
+> **Run on:** PostgreSQL host
+
+```bash
+sudo -u postgres /usr/local/bin/pgbackrest-s3.sh --stanza=<hostname> stanza-create
+```
+
+In the rest of this document, replace `pgbackrest` with `/usr/local/bin/pgbackrest-s3.sh` when you use method 5.
+
+### 9.9 WAL archiving, stanza, backups, and schedule
+
+#### 9.9.1 Enable archiving
+
+Add these lines to a file in `conf.d` (`/var/lib/pgsql/<ver>/data/conf.d/dba.conf` on RHEL, or `/etc/postgresql/<ver>/<cluster>/conf.d/dba.conf` on Ubuntu). This requires `include_dir = 'conf.d'` in `postgresql.conf`; see [section 4](04-config-sources.md) for the include order:
+
+> **Run on:** PostgreSQL host
 
 ```conf
 wal_level = replica
 archive_mode = on
-archive_command = 'pgbackrest --stanza=main archive-push %p'
+archive_command = 'pgbackrest --stanza=<hostname> archive-push %p'
+restore_command = 'pgbackrest --stanza=<hostname> archive-get %f %p'
 archive_timeout = 60
 ```
 
-Restart PostgreSQL (`archive_mode` needs a restart):
+For method 5, use the wrapper instead:
 
-```bash
-sudo systemctl restart postgresql
+> **Run on:** PostgreSQL host
+
+```conf
+archive_command = '/usr/local/bin/pgbackrest-s3.sh --stanza=<hostname> archive-push %p'
 ```
 
-### 9.5 Create the stanza, check, and take the first backup
+`archive_mode` and `wal_level` need a restart:
+
+> **Run on:** PostgreSQL host
 
 ```bash
-sudo -u postgres pgbackrest --stanza=main stanza-create
-sudo -u postgres pgbackrest --stanza=main check
-sudo -u postgres pgbackrest --stanza=main backup --type=full
-sudo -u postgres pgbackrest info
+sudo systemctl restart postgresql      # or postgresql@<ver>-<cluster>
 ```
 
-Schedule backups with pg_cron ([section 6](06-pg-cron-jobs.md)) or cron:
+Confirm:
+
+> **Run on:** PostgreSQL host
+
+```sql
+SHOW archive_mode;
+SHOW archive_command;
+SELECT pg_is_in_recovery();   -- must be f on the primary
+```
+
+Settings in `postgresql.auto.conf` (from `ALTER SYSTEM`) override `conf.d`. Keep these three settings in one place.
+
+#### 9.9.2 Stanza, check, first backup
+
+For a new repo:
+
+> **Run on:** PostgreSQL host
 
 ```bash
-# /etc/cron.d/pgbackrest
-30 0 * * 0 postgres pgbackrest --stanza=main backup --type=full
-30 0 * * 1-6 postgres pgbackrest --stanza=main backup --type=diff
+sudo -u postgres pgbackrest --stanza=<hostname> stanza-create
+sudo -u postgres pgbackrest --stanza=<hostname> check
+sudo -u postgres pgbackrest --stanza=<hostname> --type=full backup
+sudo -u postgres pgbackrest --stanza=<hostname> info
 ```
 
-Reference: `book--learn-postgres/chp19-useful-tools-n-extensions.md` (section "Disaster Recovery with pgbackrest") and `book--learn-postgres/chp15-backup-and-restore.md`.
+If the repo already has a stanza with this name from another cluster, compare the system identifiers first:
+
+> **Run on:** PostgreSQL host
+
+```bash
+sudo -u postgres pg_controldata <data_dir> | grep -i 'system identifier'
+sudo -u postgres pgbackrest --stanza=<hostname> info
+```
+
+- Same system ID: run `check`.
+- Different, and the old backups are still needed: `stanza-upgrade`, or use a new stanza name.
+- Different, and the old backups are disposable: `stop`, `stanza-delete --force`, then `stanza-create`. This deletes that stanza's backups from the repo.
+
+#### 9.9.3 Schedule
+
+Add `/etc/cron.d/pgbackrest` (times are local):
+
+> **Run on:** PostgreSQL host
+
+```cron
+30 1 * * 0    postgres pgbackrest --stanza=<hostname> --type=full backup
+30 1 * * 1-6  postgres pgbackrest --stanza=<hostname> --type=diff backup
+0  6 * * *    postgres pgbackrest --stanza=<hostname> check
+```
+
+For method 5, replace `pgbackrest` with `/usr/local/bin/pgbackrest-s3.sh`.
+
+#### 9.9.4 Routine commands
+
+> **Run on:** PostgreSQL host
+
+```bash
+sudo -u postgres pgbackrest --stanza=<hostname> info
+sudo -u postgres pgbackrest --stanza=<hostname> info --output=json     # for scripts and exporters
+sudo -u postgres pgbackrest --stanza=<hostname> --type=incr backup
+sudo -u postgres pgbackrest --stanza=<hostname> expire
+sudo -u postgres pgbackrest --stanza=<hostname> verify
+```
+
+Archiving health:
+
+> **Run on:** PostgreSQL host
+
+```sql
+SELECT archived_count, last_archived_wal, last_archived_time,
+       failed_count, last_failed_wal, last_failed_time
+FROM pg_stat_archiver;
+```
+
+`archived_count` should rise and `last_failed_time` should stay the same.
+
+### 9.10 Restore
+
+Test restores on a scratch host or in a maintenance window. A backup that has never been restored is unproven.
+
+Latest state (stop PostgreSQL first):
+
+> **Run on:** PostgreSQL host
+
+```bash
+sudo systemctl stop postgresql
+sudo -u postgres pgbackrest --stanza=<hostname> --delta restore
+sudo systemctl start postgresql
+```
+
+Point-in-time:
+
+> **Run on:** PostgreSQL host
+
+```bash
+sudo systemctl stop postgresql
+sudo -u postgres pgbackrest --stanza=<hostname> --delta --type=time \
+  --target="2026-11-01 16:00:00+05:30" --target-action=promote restore
+sudo systemctl start postgresql
+```
+
+Restore a backup set to a temporary directory and start it on another port:
+
+> **Run on:** PostgreSQL host
+
+```bash
+sudo -u postgres pgbackrest --stanza=<hostname> --pg1-path=/tmp/pgsql --set=<backup-label> restore
+/usr/pgsql-<ver>/bin/pg_ctl -D /tmp/pgsql -o "-p 5431" start
+/usr/pgsql-<ver>/bin/pg_ctl -D /tmp/pgsql stop
+```
+
+Notes:
+
+- Do not use `--type=standby` unless you are building a replica. It creates `standby.signal`, and the server stays read-only until promoted.
+- After a restore, `SELECT pg_is_in_recovery();` must return `f` before applications write.
+
+### 9.11 Delete a stanza
+
+> **Run on:** PostgreSQL host
+
+```bash
+sudo -u postgres pgbackrest --stanza=<hostname> stop
+sudo -u postgres pgbackrest --stanza=<hostname> stanza-delete --force
+```
+
+### 9.12 Second repository (off-host copy)
+
+The repo on `ryzen9` shares a host with the VMs. Add a second repo for an off-host copy:
+
+> **Run on:** PostgreSQL host
+
+```ini
+[global]
+repo2-type=s3
+repo2-s3-bucket=<BUCKET>
+repo2-s3-endpoint=s3.<REGION>.amazonaws.com
+repo2-s3-region=<REGION>
+repo2-s3-uri-style=path
+repo2-path=/pgbackrest
+repo2-s3-key=<AWS_ACCESS_KEY_ID>
+repo2-s3-key-secret=<AWS_SECRET_ACCESS_KEY>
+repo2-retention-full=2
+repo2-retention-diff=7
+```
+
+Then run commands with `--repo=2` to target it, for example `pgbackrest --stanza=<hostname> --repo=2 backup`.
+
+### 9.13 Troubleshooting
+
+| Symptom | Likely cause | Fix |
+| ------- | ------------ | --- |
+| `Permission denied` creating a directory in the repo (method 2) | Repo folder on `ryzen9` is not writable by the guest mapping | Fix ownership and ACLs of `/stale-storage/share-stalestorage/pgbackrest_backups` on `ryzen9` (see the RHEL runbook) |
+| `ArchiveMismatchError ... unable to find a valid repository` | The stanza belongs to a different system ID | Compare `pg_controldata` with `pgbackrest info`, then use `stanza-upgrade` or a new stanza (section 9.9.2) |
+| `check` waits for a WAL segment | `archive_command` is failing | Read `pg_stat_archiver`, then run `pgbackrest --stanza=<hostname> --log-level-console=detail archive-push <wal file>` by hand |
+| Remote process protocol error (method 3) | pgbackrest versions differ between hosts | Make both `pgbackrest version` outputs identical |
+| `pg_is_in_recovery()` returns `t` unexpectedly | A leftover `standby.signal` or `recovery.signal` | Remove the file and restart, or run `SELECT pg_promote();` if you are sure no other primary exists |
+| `Stale file handle` after a host reboot (method 2) | Dead CIFS session | `sudo umount -l /mnt/pgbackrest-repo && sudo mount -a` |
+| Share not mounted at boot (method 2) | Network not up yet | Keep `_netdev` and `x-systemd.automount` in `/etc/fstab` |
+| Method 5 `unable to use cert store signer on linux` | `credential_process` was split across lines | Put the whole `credential_process` value on one line |
+
+Useful diagnostics:
+
+> **Run on:** PostgreSQL host
+
+```bash
+sudo -u postgres pgbackrest --stanza=<hostname> info
+tail -n 50 /var/log/pgbackrest/<hostname>-archive-push-async.log
+mount | grep pgbackrest-repo        # method 2
+```
+
+### 9.14 Patroni clusters
+
+The repo and stanza are set up once on the standalone server. When Patroni is added, the replicas reuse the same repo.
+
+Archive and restore settings go in `patroni.yml` under `bootstrap.dcs.postgresql.parameters`, so Patroni applies them to every node:
+
+> **Run on:** Patroni config (`patroni.yml`, applied through the DCS)
+
+```yaml
+bootstrap:
+  dcs:
+    postgresql:
+      parameters:
+        archive_mode: "on"
+        archive_command: "pgbackrest --stanza=<hostname> archive-push %p"
+        restore_command: "pgbackrest --stanza=<hostname> archive-get %f %p"
+```
+
+- **Stanza name:** keep the name of the host the cluster started from (the original standalone). Replicas do not create a new stanza, so the repo stays under one folder.
+- **Each replica** needs the same `[global]` block as the primary, with its own `pg1-path` and `pg1-port`. For method 3, each replica needs the SSH key exchange from section 9.6.2 with `ryzen9`. For method 2, each replica mounts the same CIFS share (section 9.5).
+- **Same pgbackrest version** on the primary, every replica, and `ryzen9` (method 3).
+- **Run backups from the leader only** (recommended): `patronictl -c /etc/patroni/patroni.yml list` shows which node is the leader.
+
+Patroni and replicas only receive these settings from the DCS. Keep the values the same on every node.
+
+### 9.15 Where this is used
+
+- Standalone PostgreSQL on a KVM VM: methods 2 or 5, stanza = VM host name.
+- Docker or Podman containers: methods 1, 2, 4, or 5. Method 3 does not work because it needs bidirectional SSH for the `postgres` user.
+- Patroni clusters: see section 9.14. The runbook for converting a standalone server is in `playbook-convert-standalone-2-patroni-cluster/`.
+
+Reference: [book--learn-postgres/chp15-backup-and-restore.md](../../book--learn-postgres/chp15-backup-and-restore.md) for logical and physical backups outside pgBackRest.

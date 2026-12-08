@@ -26,6 +26,18 @@ db_user_ro: dba_ro
 # Docker network (docker_network, docker_network_subnet) are defined in hosts.yml
 # under all.vars and are the single source of truth — no override needed here.
 
-# ReInit PostgreSQL — set to true ONLY when rebuilding after a failure (skips package install)
-# reinit_cluster: true
-# cleanup_pgbackrest_backups: true
+# ---------------------------------------------------------------------------
+# Reinit controls (DESTRUCTIVE). Command-line -e values override these.
+#   reinit_cluster: true              wipes the PostgreSQL data directory on the
+#                                     persistent volume and rebuilds the cluster
+#   cleanup_pgbackrest_backups: true  also expires all pgBackRest backups
+#                                     (only takes effect together with reinit_cluster)
+# Keep both false here. Pass -e reinit_cluster=true for a one-off rebuild.
+# ---------------------------------------------------------------------------
+reinit_cluster: false
+cleanup_pgbackrest_backups: false
+
+# Extra /etc/hosts entries written into every pg container at creation (name: ip).
+# Hosts from hosts.yml (standalone group) are added automatically; add other names here.
+etc_host_entries:
+  ryzen9: "192.168.100.1"

@@ -79,6 +79,57 @@
   failed_when: false
 
 # -------------------------------------------------------------------
+# Configuration: postgresql.conf keeps listen_addresses only.
+# Everything else goes to conf.d/dba.conf (loaded by include_dir).
+# postgresql.auto.conf is reset so ALTER SYSTEM values cannot override conf.d.
+# -------------------------------------------------------------------
+- name: Create conf.d directory
+  ansible.builtin.file:
+    path: "{{ postgresql_conf_dir }}/conf.d"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: '0700'
+
+- name: Ensure include_dir loads conf.d from postgresql.conf
+  ansible.builtin.lineinfile:
+    path: "{{ postgresql_conf_dir }}/postgresql.conf"
+    regexp: "^include_dir\\s*="
+    line: "include_dir = 'conf.d'"
+    insertafter: "^#include_dir"
+    owner: postgres
+    group: postgres
+    mode: '0600'
+
+- name: Ensure listen_addresses is set in postgresql.conf
+  ansible.builtin.lineinfile:
+    path: "{{ postgresql_conf_dir }}/postgresql.conf"
+    regexp: "^listen_addresses\\s*="
+    line: "listen_addresses = '*'"
+    insertafter: "^#listen_addresses"
+    owner: postgres
+    group: postgres
+    mode: '0600'
+
+- name: Write conf.d/dba.conf with all playbook settings
+  ansible.builtin.template:
+    src: "{{ role_path }}/templates/dba.conf.j2"
+    dest: "{{ postgresql_conf_dir }}/conf.d/dba.conf"
+    owner: postgres
+    group: postgres
+    mode: '0600'
+  register: postgres_conf_result
+
+- name: Reset postgresql.auto.conf so it does not override conf.d
+  ansible.builtin.copy:
+    dest: "{{ postgresql_conf_dir }}/postgresql.auto.conf"
+    owner: postgres
+    group: postgres
+    mode: '0600'
+    content: "# Managed by Ansible. All settings are in conf.d/dba.conf.\n"
+  register: postgres_autoconf_result
+
+# -------------------------------------------------------------------
 # Start PostgreSQL
 # -------------------------------------------------------------------
 - name: Create PostgreSQL systemd service
@@ -127,45 +178,13 @@
     timeout: 120
     delay: 5
 
-- name: Configure shared preload libraries
-  community.postgresql.postgresql_alter_system:
-    param: shared_preload_libraries
-    value: "{{ postgresql_shared_preload_libraries }}"
-    login_user: postgres
-  become_user: postgres
-  register: postgres_preload_result
-
-- name: Restart PostgreSQL to load extension libraries
+- name: Restart PostgreSQL when conf.d settings changed on a running server
   ansible.builtin.systemd:
     name: postgresql
     state: restarted
-  when: postgres_preload_result.changed
-
-- name: Wait for PostgreSQL after extension preload restart
-  ansible.builtin.wait_for:
-    host: localhost
-    port: "{{ postgresql_port }}"
-    state: started
-    timeout: 120
-    delay: 5
-  when: postgres_preload_result.changed
-
-- name: Configure postgresql.conf parameters
-  community.postgresql.postgresql_alter_system:
-    param: "{{ item.option }}"
-    value: "{{ item.value }}"
-    login_user: postgres
-  become_user: postgres
-  loop: "{{ postgresql_parameters + postgresql_extension_parameters }}"
-  loop_control:
-    label: "{{ item.option }}"
-  register: postgres_params_result
-
-- name: Restart PostgreSQL to apply configuration parameters
-  ansible.builtin.systemd:
-    name: postgresql
-    state: restarted
-  when: postgres_params_result.changed
+  when:
+    - (postgres_conf_result.changed or postgres_autoconf_result.changed)
+    - not pg_start_result.changed
 
 - name: Wait for PostgreSQL after configuration restart
   ansible.builtin.wait_for:
@@ -174,7 +193,9 @@
     state: started
     timeout: 120
     delay: 5
-  when: postgres_params_result.changed
+  when:
+    - (postgres_conf_result.changed or postgres_autoconf_result.changed)
+    - not pg_start_result.changed
 
 - name: Set PostgreSQL superuser password
   community.postgresql.postgresql_user:

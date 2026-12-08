@@ -148,8 +148,11 @@ ansible-playbook site.yml --vault-password-file=vault-pass
 ```
 
 Note: the cleanup playbook removes the container and network. Named volumes
-(`pg-standalone-rhel-*`) are kept; a non-empty data directory triggers an automatic
-reinit, and `-e cleanup_pgbackrest_backups=true` also expires pgBackRest backups.
+(`pg-standalone-rhel-*`) are kept. Data lives on these volumes, and the playbook
+refuses to run if `/var/lib/pgsql`, `/var/log`, or `/var/lib/pgbackrest` are not
+mounted volumes. An existing data directory is kept on re-runs. Only
+`reinit_cluster: true` (in `vars/dba_vars.yml`) or `-e reinit_cluster=true` wipes it, and
+`cleanup_pgbackrest_backups` (same two places) also expires pgBackRest backups.
 
 ## Services Inside Container
 
@@ -192,19 +195,15 @@ docker exec docpg-standalone psql -h 127.0.0.1 -U dba_rw dba
 - `db_user_ro` — Read-only user (default: dba_ro)
 
 ### pgBackRest
-- `pgbackrest_repo1_path` — Backup repo path (default: /var/lib/pgbackrest)
-- `pgbackrest_repo1_retention_full` — Full backup retention (default: 7)
-- `pgbackrest_stanza_name` — Stanza name (default: default)
-- The role enables `archive_mode`, configures `archive_command`, runs
-  `pgbackrest check`, and creates an initial full backup when the repository
-  has no valid backup.
 
-To run the operational checks manually:
+pgBackRest setup, repository methods, stanza naming, retention, and the manual checks are documented in [09-pgbackrest.md](../Setup-Configuration/config-steps/09-pgbackrest.md). Use method 1, 2, 4, or 5 for this container, since method 3 (SSH) needs bidirectional SSH for the `postgres` user.
 
-```bash
-docker exec -u postgres docpg-standalone pgbackrest --stanza=default check
-docker exec -u postgres docpg-standalone pgbackrest --stanza=default info
-```
+The stanza is the container's host name (`pgbackrest_stanza_name: "{{ inventory_hostname }}"`), so each container has its own folder in the shared backup volume. Retention (`pgbackrest_repo1_retention_full`) still uses an older default of 7 and does not match the standard in `09-pgbackrest.md` (2 full, 7 diff).
+
+PostgreSQL settings are split this way:
+- `postgresql.conf` keeps `listen_addresses` and `include_dir = 'conf.d'`.
+- `conf.d/dba.conf` holds all other settings, generated from `templates/dba.conf.j2`.
+- `postgresql.auto.conf` is reset to a header-only file, so `ALTER SYSTEM` values cannot override `conf.d`.
 
 ## Cleanup
 
@@ -227,7 +226,7 @@ docker network rm lab-network
    docker exec docpg-standalone tail -f /var/log/postgresql/postgresql-*.log
    ```
 
-3. **Reinitialize after failures** — Use `-e reinit_cluster=true`:
+3. **Reinitialize after failures** — Use `-e reinit_cluster=true` (or set `reinit_cluster: true` in `vars/dba_vars.yml`; `-e` overrides the file). Keep the file value `false` so a normal run never wipes data:
    ```bash
    ansible-playbook -i hosts.yml playbook-install-pg-standalone.yml \
      --vault-password-file=vault-pass -e reinit_cluster=true

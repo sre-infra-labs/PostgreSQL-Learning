@@ -27,6 +27,9 @@
     name: "{{ pg_backup_volume }}"
     state: present
 
+- name: Build /etc/hosts map (hosts.yml + etc_host_entries)
+  ansible.builtin.include_tasks: etc_hosts_map.yml
+
 - name: Create PostgreSQL standalone containers
   community.docker.docker_container:
     name: "{{ item }}"
@@ -52,6 +55,8 @@
       - "{{ pg_backup_volume }}:/var/lib/pgbackrest"
       - "/sys/fs/cgroup:/sys/fs/cgroup:rw"
     hostname: "{{ item }}"
+    # Docker already writes the container's own name, so leave it out here (avoids a duplicate line)
+    etc_hosts: "{{ pg_etc_hosts | dict2items | rejectattr('key', 'equalto', item) | items2dict }}"
   loop: "{{ groups['standalone'] }}"
 
 - name: Wait for standalone containers to be reachable via docker exec

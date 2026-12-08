@@ -17,22 +17,51 @@
   register: pgdata_contents
   changed_when: false
   failed_when: false
-  when: not (reinit_cluster is defined and reinit_cluster | bool)
+  when: not (reinit_cluster | default(false) | bool)
 
-- name: Auto-enable reinit if data directory not empty
-  ansible.builtin.set_fact:
-    reinit_cluster: true
-  when:
-    - not (reinit_cluster is defined and reinit_cluster | bool)
-    - pgdata_contents.stdout is defined
-    - pgdata_contents.stdout | length > 0
+# Data lives on a Docker named volume, so it must survive re-runs. An existing
+# cluster is kept as-is (initdb is skipped by its "creates: PG_VERSION" guard).
+# Wiping data requires an explicit -e reinit_cluster=true.
+- name: Confirm the PostgreSQL data directory is on a persistent volume
+  ansible.builtin.command: "mountpoint -q {{ postgresql_home_dir }}"
+  register: _pg_home_mount
+  changed_when: false
+  failed_when: false
 
-- name: Report auto-reinit enabled
+- name: Fail if /var/lib/pgsql is not a mounted volume
+  ansible.builtin.fail:
+    msg: >
+      {{ postgresql_home_dir }} is not a mounted volume in this container.
+      Data would be lost on container rebuild. Recreate the container with the
+      named volume from roles/docker_infrastructure (pg_containers.yml).
+  when: _pg_home_mount.rc != 0
+
+- name: Confirm log and pgBackRest volume roots are mounted
+  ansible.builtin.command: "mountpoint -q {{ item }}"
+  loop:
+    - /var/log
+    - /var/lib/pgbackrest
+  register: _vol_mounts
+  changed_when: false
+  failed_when: false
+
+- name: Fail if log or pgBackRest volume is not mounted
+  ansible.builtin.fail:
+    msg: "{{ item.item }} is not a mounted volume in this container. Recreate it with the named volume from pg_containers.yml."
+  loop: "{{ _vol_mounts.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.rc != 0
+
+- name: Report existing data is preserved
   ansible.builtin.debug:
     msg: |
-      ⚠️ Auto-enabling reinit_cluster=true because data directory is not empty.
-      PostgreSQL data will be cleaned and reinstalled on this node.
-  when: reinit_cluster is defined and reinit_cluster | bool
+      Existing PostgreSQL data found in {{ postgresql_data_dir }}. It will be kept.
+      To wipe and rebuild the cluster, run again with -e reinit_cluster=true.
+  when:
+    - not (reinit_cluster | default(false) | bool)
+    - pgdata_contents.stdout is defined
+    - pgdata_contents.stdout | length > 0
 
 # -------------------------------------------------------------------
 #  REINIT CLEANUP — only runs when reinit_cluster=true
@@ -43,13 +72,13 @@
   register: _pg_stop
   changed_when: false
   ignore_errors: true
-  when: reinit_cluster is defined and reinit_cluster | bool
+  when: reinit_cluster | default(false) | bool
 
 - name: "DEBUG: PostgreSQL stop result"
   ansible.builtin.debug:
     msg: |
       PostgreSQL stop attempt: {{ _pg_stop.rc == 0 | ternary('SUCCESS', 'ALREADY STOPPED OR ERROR (rc=' + _pg_stop.rc | string + ')') }}
-  when: reinit_cluster is defined and reinit_cluster | bool
+  when: reinit_cluster | default(false) | bool
 
 - name: "CLEANUP: Remove PostgreSQL data directory"
   ansible.builtin.file:
@@ -57,14 +86,14 @@
     state: absent
   register: _pg_data_removed
   ignore_errors: true
-  when: reinit_cluster is defined and reinit_cluster | bool
+  when: reinit_cluster | default(false) | bool
 
 - name: "DEBUG: PostgreSQL data directory removal"
   ansible.builtin.debug:
     msg: |
       PostgreSQL data directory {{ postgresql_data_dir }}: REMOVED
       Changed: {{ _pg_data_removed.changed }}
-  when: reinit_cluster is defined and reinit_cluster | bool
+  when: reinit_cluster | default(false) | bool
 
 - name: "CLEANUP: Clear log and spool directories"
   ansible.builtin.shell: "rm -rf {{ item }}/* 2>/dev/null && echo 'ok' || echo 'error'"
@@ -74,7 +103,7 @@
     - "/var/spool/pgbackrest"
   register: _logs_cleared
   ignore_errors: true
-  when: reinit_cluster is defined and reinit_cluster | bool
+  when: reinit_cluster | default(false) | bool
 
 - name: "DEBUG: Log directory cleanup results"
   ansible.builtin.debug:
@@ -84,7 +113,7 @@
       {% for result in _logs_cleared.results %}
       {{ result.item }}: {{ result.stdout.strip() | upper }}
       {% endfor %}
-  when: reinit_cluster is defined and reinit_cluster | bool
+  when: reinit_cluster | default(false) | bool
 
 - name: "CLEANUP: Remove pgBackRest archives (if configured)"
   become_user: postgres
@@ -93,8 +122,8 @@
   register: _pgbackrest_cleanup
   ignore_errors: true
   when:
-    - reinit_cluster is defined and reinit_cluster | bool
-    - cleanup_pgbackrest_backups is defined and cleanup_pgbackrest_backups | bool
+    - reinit_cluster | default(false) | bool
+    - cleanup_pgbackrest_backups | default(false) | bool
 
 - name: "DEBUG: pgBackRest cleanup result"
   ansible.builtin.debug:
@@ -102,8 +131,8 @@
       pgBackRest archive expiration output:
       {{ _pgbackrest_cleanup.stdout_lines }}
   when:
-    - reinit_cluster is defined and reinit_cluster | bool
-    - cleanup_pgbackrest_backups is defined and cleanup_pgbackrest_backups | bool
+    - reinit_cluster | default(false) | bool
+    - cleanup_pgbackrest_backups | default(false) | bool
 
 - name: End pg_standalone/custom/prechecks.yml
   ansible.builtin.debug:

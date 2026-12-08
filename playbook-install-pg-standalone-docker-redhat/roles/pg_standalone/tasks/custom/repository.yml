@@ -14,11 +14,18 @@
     key: https://download.postgresql.org/pub/repos/yum/keys/PGDG-RPM-GPG-KEY-RHEL
     state: present
 
-- name: Install PGDG repository RPM
-  ansible.builtin.dnf:
-    name: "https://download.postgresql.org/pub/repos/yum/reporpms/EL-{{ ansible_facts['distribution_major_version'] }}-{{ ansible_facts['architecture'] }}/pgdg-redhat-repo-latest.noarch.rpm"
-    state: present
-    disable_gpg_check: false
+# Installed with rpm, not dnf: dnf refreshes every enabled repo after an install, and the
+# PGDG repo files still have the broken $releasever_minor URL until the fix below runs.
+- name: Check whether the PGDG repository RPM is already installed
+  ansible.builtin.command: rpm -q pgdg-redhat-repo
+  register: _pgdg_rpm_installed
+  changed_when: false
+  failed_when: false
+
+- name: Install PGDG repository RPM (rpm, no dnf metadata refresh)
+  ansible.builtin.command: >-
+    rpm -Uvh "https://download.postgresql.org/pub/repos/yum/reporpms/EL-{{ ansible_facts['distribution_major_version'] }}-{{ ansible_facts['architecture'] }}/pgdg-redhat-repo-latest.noarch.rpm"
+  when: _pgdg_rpm_installed.rc != 0
   environment: "{{ proxy_env | default({}) }}"
 
 # PGDG repo files build the URL from $releasever_major.$releasever_minor. CentOS Stream reports

@@ -23,8 +23,10 @@
       ansible.builtin.debug:
         msg: "PostgreSQL 18 standalone installation completed successfully!"
 
-# Full install:
+# Full install (keeps existing data):
 #   ansible-playbook -i hosts.yml playbook-install-pg-standalone.yml --vault-password-file=vault-pass
+#
+# Reinit can be set in vars/dba_vars.yml (reinit_cluster: true) or with -e. -e wins.
 #
 # Reinitialize cluster (after failure):
 #   ansible-playbook -i hosts.yml playbook-install-pg-standalone.yml --vault-password-file=vault-pass -e reinit_cluster=true

@@ -142,8 +142,7 @@ sudo subscription-manager repos --enable codeready-builder-for-rhel-${EL_VER}-$(
 sudo dnf install -y \
   https://dl.fedoraproject.org/pub/epel/epel-release-latest-${EL_VER}.noarch.rpm
 
-# Install libssh2 – required by pgbackrest >= 2.55 for remote SFTP repository support
-sudo dnf install -y libssh2
+# libssh2 for pgBackRest: see Setup-Configuration/config-steps/09-pgbackrest.md (section 9.2)
 
 # Install PostgreSQL 18 server and common extensions
 sudo dnf install -y postgresql18-server postgresql18 postgresql18-contrib postgresql18-libs
@@ -275,257 +274,11 @@ sudo systemctl start postgresql-18
 sudo systemctl status postgresql-18
 ```
 
-## 7. Install pgbackrest on sqlred
+## 7. Install and configure pgbackrest on sqlred
 
-```bash
-# pgbackrest is available in the PGDG repository added above
-sudo dnf install -y pgbackrest
+pgBackRest setup for this server (repo method, SSH and SMB configuration, key exchange, stanza creation, first backup) is in [09-pgbackrest.md](../Setup-Configuration/config-steps/09-pgbackrest.md). Use method 2 (SMB) or method 3 (SSH) as described there; this runbook uses the stanza `sqlred`.
 
-pgbackrest version
-```
-
-## 8. Configure pgbackrest on sqlred
-
-The pgbackrest configuration on `sqlred` is stored at `/etc/pgbackrest/pgbackrest.conf` — the system-wide default location that pgbackrest reads without requiring any environment variable. This is preferred over the XDG user config (`~/.config/pgbackrest/pgbackrest.conf`) because the PostgreSQL archiver process does **not** source `.bash_profile`, so environment variables like `PGBACKREST_CONFIG` are never available to it.
-
-Choose **one** of the two methods below depending on whether the backup repository is accessed over SSH or via a locally mounted shared directory.
-
-| | Method 01 — SSH (Remote Repository) | Method 02 — Shared Directory (No SSH) |
-|---|---|---|
-| **Transport** | pgbackrest SSH protocol | CIFS/SMB network mount |
-| **pgbackrest on ryzen9** | Required | Not required |
-| **SSH key exchange** | Required (both directions) | Not required |
-| **When to use** | General case; ryzen9 is a dedicated backup server | ryzen9 exports a Samba share that sqlred can mount directly |
-
----
-
-### Method 01: Remote Repository via SSH
-
-pgbackrest uses its own SSH channel to stream WAL and backup data to a remote repository host. Both hosts must have pgbackrest installed and must trust each other's `postgres` SSH keys.
-
-> [!CAUTION]
-> **pgbackrest version must be identical on both hosts.**
-> When using SSH-based remote repository, pgbackrest on `sqlred` (RHEL) and pgbackrest on `ryzen9` (Ubuntu) must be the **exact same version** — including patch level (e.g. `2.58.0`). A version mismatch causes the remote process to fail with a protocol error immediately at connection time.
->
-> Always verify before running any pgbackrest command:
-> ```bash
-> # On sqlred
-> pgbackrest version
->
-> # On ryzen9
-> pgbackrest version
-> ```
-> If the versions differ, upgrade the older host to match before proceeding.
-> Method 02 (shared directory) has no such constraint because pgbackrest runs only on sqlred.
-
-#### Add ryzen9 to /etc/hosts on sqlred
-```bash
-echo "192.168.100.1 ryzen9" | sudo tee -a /etc/hosts
-```
-
-#### pgbackrest config on sqlred
-```bash
-sudo mkdir -p /etc/pgbackrest
-
-sudo tee /etc/pgbackrest/pgbackrest.conf > /dev/null << 'EOF'
-[global]
-repo1-host=ryzen9
-repo1-host-user=postgres
-repo1-path=/stale-storage/share-stalestorage/pgbackrest_backups
-repo1-retention-full=2
-repo1-retention-diff=7
-log-level-console=info
-log-level-file=detail
-log-path=/var/lib/postgresql/log
-
-[sqlred]
-pg1-path=/var/lib/postgresql/18/main
-pg1-port=5432
-pg1-user=postgres
-EOF
-
-sudo chmod 755 /etc/pgbackrest/
-sudo chmod 644 /etc/pgbackrest/pgbackrest.conf
-```
-
-#### Set Up SSH Key Trust Between sqlred and ryzen9 postgres Users
-
-pgbackrest requires passwordless SSH in **both directions** between the `postgres` user on each host.
-
-**On sqlred:**
-```bash
-# Create .ssh directory for the postgres user
-sudo -u postgres mkdir -p /var/lib/postgresql/.ssh
-sudo -u postgres chmod 0700 /var/lib/postgresql/.ssh
-
-# Generate an ed25519 key pair (no passphrase)
-sudo -u postgres ssh-keygen -t ed25519 -N "" \
-  -f /var/lib/postgresql/.ssh/id_ed25519 \
-  -C "postgres@sqlred"
-
-# Copy sqlred's postgres public key to ryzen9's authorized_keys
-sudo -u postgres ssh-copy-id -i /var/lib/postgresql/.ssh/id_ed25519.pub \
-  postgres@ryzen9
-
-# Verify connectivity: sqlred → ryzen9
-sudo -u postgres ssh postgres@ryzen9 "hostname && id"
-```
-
-**On ryzen9:**
-```bash
-# Create .ssh directory for the postgres user on ryzen9
-sudo mkdir -p /var/lib/postgresql/.ssh
-sudo chmod 0700 /var/lib/postgresql/.ssh
-sudo chown postgres:postgres /var/lib/postgresql/.ssh
-
-# Generate an ed25519 key pair for ryzen9's postgres user
-sudo -u postgres ssh-keygen -t ed25519 -N "" \
-  -f /var/lib/postgresql/.ssh/id_ed25519 \
-  -C "postgres@ryzen9"
-
-# Copy ryzen9's postgres public key to sqlred's authorized_keys
-sudo -u postgres ssh-copy-id -i /var/lib/postgresql/.ssh/id_ed25519.pub \
-  postgres@192.168.100.55
-
-# Verify connectivity: ryzen9 → sqlred
-sudo -u postgres ssh postgres@192.168.100.55 "hostname && id"
-```
-
-#### Install and Configure pgbackrest on ryzen9 (Repository Host)
-
-> Run the following on **ryzen9**.
-
-```bash
-# Install pgbackrest (ryzen9 is Ubuntu)
-sudo apt-get install -y pgbackrest
-
-# ryzen9 only needs repo1-path so its local pgbackrest process can write backup
-# files. pg1-host / pg1-path are NOT set here — sqlred handles the PG connection.
-sudo mkdir -p /etc/pgbackrest
-
-sudo tee /etc/pgbackrest/pgbackrest.conf > /dev/null << 'EOF'
-[global]
-repo1-path=/stale-storage/share-stalestorage/pgbackrest_backups
-
-[sqlred]
-EOF
-
-sudo chmod 755 /etc/pgbackrest/
-sudo chmod 644 /etc/pgbackrest/pgbackrest.conf
-
-# Create the backup repository directory
-sudo mkdir -p /stale-storage/share-stalestorage/pgbackrest_backups
-sudo chown postgres:postgres /stale-storage/share-stalestorage/pgbackrest_backups
-sudo chmod 0755 /stale-storage/share-stalestorage/pgbackrest_backups
-
-# Named group ACE — survives pgbackrest's explicit chmod calls on every file it writes.
-# (The traditional "other::" ACL entry would be overwritten by pgbackrest's chmod;
-#  named group ACEs are never touched by chmod.)
-sudo groupadd pgbackup-readers
-sudo usermod -aG pgbackup-readers saanvi   # repeat for other users as needed
-
-sudo setfacl -R    -m g:pgbackup-readers:rx /stale-storage/share-stalestorage/pgbackrest_backups
-sudo setfacl -R -d -m g:pgbackup-readers:rx /stale-storage/share-stalestorage/pgbackrest_backups
-
-# pgbackrest log directory on ryzen9
-sudo mkdir -p /var/log/pgbackrest
-sudo chown postgres:postgres /var/log/pgbackrest
-```
-
----
-
-### Method 02: Shared Directory (No SSH Required)
-
-When the repository path (`/stale-storage/share-stalestorage/`) is a Samba share exported by ryzen9, sqlred can mount it directly via CIFS. pgbackrest then treats it as a plain local path (`repo1-type=posix`, the default) — no SSH tunnel, no pgbackrest process on ryzen9 required.
-
-#### Mount the Samba share on sqlred
-
-> Run the following on **sqlred**.
-
-```bash
-# Install CIFS client utilities
-# RHEL / CentOS / Rocky
-sudo dnf install -y cifs-utils
-
-# Ubuntu / Debian
-# sudo apt install -y cifs-utils
-
-# Create the local mount point
-sudo mkdir -p /mnt/pgbackrest-repo
-
-# Test the mount (the share has guest access enabled)
-# mfsymlinks — required by pgbackrest: it creates a 'latest' symlink after every
-# backup. Standard CIFS mounts do not support symlinks; mfsymlinks enables symlink
-# emulation using a Microsoft filesystem extension so the operation succeeds.
-sudo mount -t cifs //ryzen9/share-stalestorage /mnt/pgbackrest-repo \
-  -o guest,uid=postgres,gid=postgres,dir_mode=0755,file_mode=0644,nobrl,mfsymlinks
-
-# Confirm the postgres user can write to the mount
-sudo -u postgres touch /mnt/pgbackrest-repo/test && \
-  echo "Write OK" && \
-  sudo rm /mnt/pgbackrest-repo/test
-
-# Make the mount permanent (survives reboots)
-# _netdev tells systemd to mount only after the network is up
-echo '//ryzen9/share-stalestorage  /mnt/pgbackrest-repo  cifs  guest,uid=postgres,gid=postgres,dir_mode=0755,file_mode=0644,nobrl,mfsymlinks,_netdev  0  0' \
-  | sudo tee -a /etc/fstab
-```
-
-#### pgbackrest config on sqlred
-```bash
-sudo mkdir -p /etc/pgbackrest
-
-sudo tee /etc/pgbackrest/pgbackrest.conf > /dev/null << 'EOF'
-[global]
-# Direct path on the CIFS mount — no SSH or remote pgbackrest process needed
-repo1-path=/mnt/pgbackrest-repo/pgbackrest_backups
-repo1-retention-full=2
-repo1-retention-diff=7
-log-level-console=info
-log-level-file=detail
-log-path=/var/lib/postgresql/log
-
-[sqlred]
-pg1-path=/var/lib/postgresql/18/main
-pg1-port=5432
-pg1-user=postgres
-EOF
-
-sudo chmod 755 /etc/pgbackrest/
-sudo chmod 644 /etc/pgbackrest/pgbackrest.conf
-
-# Create the backup repository directory on the mount
-sudo -u postgres mkdir -p /mnt/pgbackrest-repo/pgbackrest_backups
-```
-
----
-
-## 9. Create the pgbackrest Stanza and Take the Initial Backup
-
-> Run on **sqlred** — PostgreSQL must be running as a standalone service at this point.
-> These steps are identical for both Method 01 and Method 02.
-
-> **Why `sudo -i -u postgres`**: The config is at `/etc/pgbackrest/pgbackrest.conf` — a system default that pgbackrest finds without any environment variable. `sudo -i -u postgres` is still preferred here because it sources `.bash_profile`, making `PATH`, `PGDATA`, and other env vars available for the `psql` commands that follow.
-
-```bash
-# Switch to a full postgres login shell (sources .bash_profile)
-sudo -i -u postgres
-
-# Create the stanza (initialises the repository directory structure)
-pgbackrest --stanza=sqlred stanza-create
-
-# Run a configuration check end-to-end
-pgbackrest --stanza=sqlred check
-
-# Take the first full backup
-pgbackrest --stanza=sqlred --type=full backup
-
-# Confirm backup is visible
-pgbackrest --stanza=sqlred info
-
-# Exit the postgres shell when done
-exit
-```
+After that, continue with section 10.
 
 ## 10. IMPORTANT: Update postgres & replication roles passwords. These passwords/roles would be later used by Patroni Config
   ### https://patroni.readthedocs.io/en/latest/existing_data.html#convert-a-standalone-to-a-patroni-cluster
@@ -600,7 +353,7 @@ python3 -c "import psycopg; print(psycopg.__version__)"
 
 ## 3. Install postgres_exporter
 
-> **Note**: pgbackrest was already installed and configured in **Steps 7–9** of the *Install PostgreSQL 18 on RHEL* section above (either SSH or shared-directory method). No further pgbackrest installation or configuration is needed here.
+> **Note**: pgbackrest is installed and configured on the primary as described in [09-pgbackrest.md](../Setup-Configuration/config-steps/09-pgbackrest.md) (section 7 of this runbook). Replicas follow section 9.14 of that document.
 
 ```bash
 # Fetch the latest release tag from GitHub
@@ -816,9 +569,7 @@ sudo systemctl daemon-reload
 
 ## 7. pgbackrest
 
-> pgbackrest is already installed, configured, and tested in **Steps 7–9** of the *Install PostgreSQL 18 on RHEL* section.
-> The configuration at `/etc/pgbackrest/pgbackrest.conf` points to the backup repository (either via SSH to ryzen9 for Method 01, or via the CIFS mount at `/mnt/pgbackrest-repo` for Method 02).
-> The `archive_command` and `restore_command` hard-code `--config=/etc/pgbackrest/pgbackrest.conf`, so pgbackrest finds its settings even when called from the PostgreSQL archiver process (which does not source `.bash_profile`).
+See [09-pgbackrest.md](../Setup-Configuration/config-steps/09-pgbackrest.md), section 9.14 (Patroni clusters), for the `archive_command`, `restore_command`, and replica config.
 
 ## 8. Configure postgres_exporter
 
@@ -1092,34 +843,7 @@ sudo journalctl -u patroni -f
 
 ## 5. Configure pgbackrest on Replica
 
-Each replica needs its own pgbackrest config pointing to the same remote repository on `ryzen9`. SSH trust from this replica's `postgres` user to `ryzen9`'s `postgres` user must also be established (follow the same SSH key exchange procedure from **Step 9** of the *Install PostgreSQL 18 on RHEL* section, substituting this replica's IP).
-
-```bash
-# Create /etc/pgbackrest and write the config (requires root)
-sudo mkdir -p /etc/pgbackrest
-
-sudo tee /etc/pgbackrest/pgbackrest.conf > /dev/null << 'EOF'
-[global]
-# Remote repository host (same as primary)
-repo1-host=ryzen9
-repo1-host-user=postgres
-repo1-path=/stale-storage/share-stalestorage/pgbackrest_backups
-repo1-retention-full=2
-repo1-retention-diff=7
-log-level-console=info
-log-level-file=detail
-log-path=/var/lib/postgresql/log
-
-[sqlred]
-pg1-path=/var/lib/postgresql/18/main
-pg1-port=5432
-pg1-user=postgres
-EOF
-
-# Directory must be traversable and file readable by the postgres user
-sudo chmod 755 /etc/pgbackrest/
-sudo chmod 644 /etc/pgbackrest/pgbackrest.conf
-```
+See [09-pgbackrest.md](../Setup-Configuration/config-steps/09-pgbackrest.md), section 9.14 (Patroni clusters), for the replica config and SSH trust. The replica uses the same `[global]` block as the primary, with the same stanza.
 
 ## 6. Verify the Replica Joined the Cluster
 

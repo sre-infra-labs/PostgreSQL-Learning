@@ -1,0 +1,42 @@
+---
+# Builds pg_etc_hosts (name -> IP) for every pg container.
+# 1) every host in the standalone group that has an ip in hosts.yml
+# 2) entries from etc_host_entries in dba_vars.yml
+# Undefined, null, empty, or malformed values never fail the play.
+
+- name: Start with an empty /etc/hosts map
+  ansible.builtin.set_fact:
+    pg_etc_hosts: {}
+
+- name: Add standalone hosts from hosts.yml (hosts without an ip are skipped)
+  ansible.builtin.set_fact:
+    pg_etc_hosts: "{{ pg_etc_hosts | combine({item: hostvars[item].ip}) }}"
+  loop: "{{ groups['standalone'] | default([]) }}"
+  when:
+    - hostvars[item].ip is defined
+    - hostvars[item].ip | default('', true) | string | length > 0
+
+- name: "Warn if etc_host_entries is set but is not a mapping (name to ip)"
+  ansible.builtin.debug:
+    msg: "etc_host_entries in dba_vars.yml is not a mapping; ignoring it. Use the form  name: \"ip\"."
+  when:
+    - etc_host_entries is defined
+    - etc_host_entries is not none
+    - etc_host_entries is not mapping
+
+- name: Add etc_host_entries from dba_vars.yml (empty names or IPs are skipped)
+  ansible.builtin.set_fact:
+    pg_etc_hosts: "{{ pg_etc_hosts | combine({item.key | string: item.value | string}) }}"
+  loop: >-
+    {{ etc_host_entries | dict2items
+       if (etc_host_entries is defined and etc_host_entries is mapping)
+       else [] }}
+  loop_control:
+    label: "{{ item.key | default('') }}"
+  when:
+    - item.key | default('', true) | string | length > 0
+    - item.value | default('', true) | string | length > 0
+
+- name: Show the /etc/hosts map for the pg containers
+  ansible.builtin.debug:
+    var: pg_etc_hosts
