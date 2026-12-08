@@ -17,6 +17,8 @@ RUN dnf -y install --setopt=install_weak_deps=False \
         jq \
         acl \
         iputils \
+        iproute \
+        NetworkManager \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 
@@ -50,6 +52,11 @@ RUN useradd -m -s /bin/bash ansible \
 
 # Enable SSH service
 RUN systemctl enable sshd
+
+# Set container timezone to India Standard Time (IST)
+ENV TZ=Asia/Kolkata
+RUN ln -sf /usr/share/zoneinfo/Asia/Kolkata /etc/localtime \
+    && echo "Asia/Kolkata" > /etc/timezone
 
 EXPOSE 22
 
