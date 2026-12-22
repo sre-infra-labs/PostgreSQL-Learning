@@ -62,11 +62,11 @@ Host (macOS)
 
 ### Replication Topology — Primary Cluster (Region A)
 
-| Node              | Designed Role | Notes                                    |
-|-------------------|---------------|------------------------------------------|
-| docpg-cls1-pg1    | Leader        | Primary; writes committed only after docpg-cls1-pg2 acks WAL |
-| docpg-cls1-pg2    | Sync Standby  | `synchronous_node_count=1`; zero data loss on pg1 failure |
-| docpg-cls1-pg3    | Replica       | Async replica; `nosync: true` — never elected Sync Standby or Leader |
+| Node           | Designed Role | Notes                                                                |
+| -------------- | ------------- | -------------------------------------------------------------------- |
+| docpg-cls1-pg1 | Leader        | Primary; writes committed only after docpg-cls1-pg2 acks WAL         |
+| docpg-cls1-pg2 | Sync Standby  | `synchronous_node_count=1`; zero data loss on pg1 failure            |
+| docpg-cls1-pg3 | Replica       | Async replica; `nosync: true` — never elected Sync Standby or Leader |
 
 Roles are dynamic — Patroni may promote any node on failover. The designed topology is restored via
 `patronictl switchover` after recovery.
@@ -177,14 +177,14 @@ docker stop docpg-cls1-pg4 docpg-cls1-pg5 docpg-cls1-pg6 docpg-cls1-pg1 docpg-cl
 docker rm docpg-cls1-pg4 docpg-cls1-pg5 docpg-cls1-pg6 docpg-cls1-pg1 docpg-cls1-pg2 docpg-cls1-pg3 2>/dev/null || true
 
 # Remove old image
-docker rmi pg-cluster-node:latest
+docker rmi pg_ubuntu_image:latest
 
 # Rebuild the Image
 cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd/
-docker build --no-cache -t pg-cluster-node:latest -f Dockerfile .
+docker build --no-cache -t pg_ubuntu_image:latest -f Dockerfile .
 
 # Verify the Image Was Built
-docker images | grep pg-cluster-node
+docker images | grep pg_ubuntu_image
 
 # Check what image name is referenced in your container setup playbook:
 grep -n "image:" playbook-setup-primary-cluster-containers.yml playbook-setup-standby-cluster-containers.yml
@@ -207,7 +207,7 @@ cd ~/Documents/Github/Personal/PostgreSQL-Learning/playbook-install-pg-cluster-d
 # docker start docpg-cls1-pg3 docpg-cls1-pg2 docpg-cls1-pg1
 
 # Remove the old image (this forces a rebuild)
-docker rmi pg-cluster-node:latest
+docker rmi pg_ubuntu_image:latest
 
 # Cleanup containers
 ANSIBLE_LOG_PATH="logs/playbook-cleanup--containers---$(date '+%Y-%m-%d__%H_%M_%S').log" \
@@ -278,17 +278,17 @@ docker exec docpg-cls1-pg4 psql -h 172.18.0.10 -p 5432 -U postgres -c "SELECT 1;
 
 ## Component Stack
 
-| Component        | Version   | Role                                             |
-|------------------|-----------|--------------------------------------------------|
-| PostgreSQL       | 18 (PGDG) | Database engine                                  |
-| Patroni          | 4.0.6     | HADR orchestration (automatic failover)          |
-| etcd             | 3.5.17    | DCS — distributed configuration store           |
-| pgBackRest       | latest    | Backup & restore (POSIX shared volume)           |
-| pgBouncer        | latest    | Connection pooler per node                       |
-| HAProxy          | 2.8.x     | TCP proxy with Patroni API health checks         |
-| Keepalived       | 2.2.x     | VRRP VIP management (unicast, no multicast)      |
-| pg_exporter      | 0.17.1    | Prometheus metrics                               |
-| pg_wait_tracer   | main      | Wait event tracing (compiled from source)        |
+| Component      | Version   | Role                                        |
+| -------------- | --------- | ------------------------------------------- |
+| PostgreSQL     | 18 (PGDG) | Database engine                             |
+| Patroni        | 4.0.6     | HADR orchestration (automatic failover)     |
+| etcd           | 3.5.17    | DCS — distributed configuration store       |
+| pgBackRest     | latest    | Backup & restore (POSIX shared volume)      |
+| pgBouncer      | latest    | Connection pooler per node                  |
+| HAProxy        | 2.8.x     | TCP proxy with Patroni API health checks    |
+| Keepalived     | 2.2.x     | VRRP VIP management (unicast, no multicast) |
+| pg_exporter    | 0.17.1    | Prometheus metrics                          |
+| pg_wait_tracer | main      | Wait event tracing (compiled from source)   |
 
 ---
 

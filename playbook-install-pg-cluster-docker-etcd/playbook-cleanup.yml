@@ -33,7 +33,7 @@
     # --- what to clean (override with -e) ---
     remove_containers: true    # stop + remove all pg cluster containers + pg-bouncer
     remove_volumes:    true    # remove all named Docker volumes (pg-data-*, pg-logs-*, pg-backups)
-    remove_image:      false   # remove pg-cluster-node:latest (slow to rebuild — off by default)
+    remove_image:      false   # remove pg_ubuntu_image:latest (slow to rebuild — off by default)
 
     # NOTE: remove_network is intentionally absent.
     # docker_network (from hosts.yml) is a SHARED network used by other containers
@@ -53,7 +53,7 @@
                        + (_pg_nodes | map('regex_replace', '^', 'pg-logs-') | list)
                        + ['pg-backups'] }}"
 
-    _docker_image:   "pg-cluster-node:latest"
+    _docker_image:   "pg_ubuntu_image:latest"
     # docker_network intentionally excluded — it is shared with other lab containers
 
   pre_tasks:
@@ -132,7 +132,7 @@
     # ------------------------------------------------------------------ #
     #  IMAGE (optional — slow to rebuild, skipped by default)             #
     # ------------------------------------------------------------------ #
-    - name: Remove pg-cluster-node Docker image
+    - name: Remove pg_ubuntu_image Docker image
       community.docker.docker_image:
         name: "{{ _docker_image }}"
         state: absent

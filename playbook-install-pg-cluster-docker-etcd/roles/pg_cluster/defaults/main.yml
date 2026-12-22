@@ -287,8 +287,8 @@ haproxy_stats_password: "{{ creds.PG_SUPERUSER_PWD }}"
 # -------------------------------------------------------------------
 # Keepalived VRRP (VIP follows Patroni primary inside the Docker network)
 # -------------------------------------------------------------------
-keepalived_vip: "172.18.0.10"          # primary/write VIP — follows Patroni leader
-keepalived_replica_vip: "172.18.0.9"  # replica/standby VIP — follows sync standby (or any replica)
+keepalived_vip: "{{ docpg_cls1_writer }}"   # primary/write VIP — follows Patroni leader (hosts.yml)
+keepalived_replica_vip: "{{ docpg_cls1_reader }}"  # replica/standby VIP — follows sync standby (or any replica)
 keepalived_vip_prefix: "24"
 keepalived_interface: "eth0"
 keepalived_virtual_router_id: 51      # VI_PRIMARY uses 51, VI_REPLICA uses 52

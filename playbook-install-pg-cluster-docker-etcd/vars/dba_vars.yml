@@ -65,8 +65,8 @@ haproxy_stats_user: admin
 # Keepalived VRRP settings (installed inside each pg container)
 # VIP 172.18.0.10 floats to whichever node is the Patroni primary
 # Connect via VIP:5000 (write) or VIP:5001 (read) for fully HA access
-keepalived_vip: "172.18.0.10"          # primary/write VIP → always points to Patroni leader
-keepalived_replica_vip: "172.18.0.9"  # replica VIP → sync standby (sync mode) or any healthy replica
+keepalived_vip: "{{ docpg_cls1_writer }}"   # primary/write VIP → always points to Patroni leader (from hosts.yml)
+keepalived_replica_vip: "{{ docpg_cls1_reader }}"  # replica VIP → sync standby (sync mode) or any healthy replica
 keepalived_vip_prefix: "24"
 keepalived_interface: "eth0"
 keepalived_virtual_router_id: 51      # VI_PRIMARY=51, VI_REPLICA=52

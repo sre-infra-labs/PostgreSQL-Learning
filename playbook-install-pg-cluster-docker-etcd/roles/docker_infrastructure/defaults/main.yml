@@ -6,7 +6,7 @@ docker_network_subnet: "172.18.0.0/16"
 docker_network_driver: "bridge"
 
 # Container image — built from Dockerfile in the project root
-pg_node_image: "pg-cluster-node:latest"
+pg_node_image: "pg_ubuntu_image:latest"
 pg_node_dockerfile_path: "{{ playbook_dir }}"
 
 # etcd runs INSIDE each pg container (no separate etcd container)
@@ -14,8 +14,8 @@ pg_node_dockerfile_path: "{{ playbook_dir }}"
 # Ports 2379 (client) and 2380 (peer) are container-internal only
 
 # Keepalived VIPs — float inside the Docker bridge network
-keepalived_vip: "172.18.0.10"          # primary/write VIP → Patroni leader
-keepalived_replica_vip: "172.18.0.9"   # replica/standby VIP → sync standby or healthy replica
+keepalived_vip: "{{ docpg_cls1_writer }}"   # primary/write VIP → Patroni leader (hosts.yml)
+keepalived_replica_vip: "{{ docpg_cls1_reader }}"   # replica/standby VIP → sync standby or healthy replica
 
 # PostgreSQL node containers
 # Container name and IP are taken from hosts.yml (inventory_hostname + 'ip' hostvar).

@@ -1,11 +1,11 @@
 ---
-- name: Check if pg-cluster-node image already exists
+- name: Check if pg_ubuntu_image image already exists
   ansible.builtin.command: docker image inspect {{ pg_node_image }}
   register: image_inspect
   failed_when: false
   changed_when: false
 
-- name: Build pg-cluster-node Docker image from project Dockerfile
+- name: Build pg_ubuntu_image Docker image from project Dockerfile
   ansible.builtin.command: >
     docker build -t {{ pg_node_image }}
     -f {{ pg_node_dockerfile_path }}/Dockerfile

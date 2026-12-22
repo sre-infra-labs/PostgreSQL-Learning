@@ -1,0 +1,40 @@
+---
+- name: "Install PostgreSQL Cluster in Docker containers"
+  hosts: primary_cluster
+  become: true
+  become_user: root
+  gather_facts: true
+  vars_files:
+    - sensitive-values
+    - vars/dba_vars.yml
+  vars:
+    # Signal to Patroni template that this is a primary cluster (not standby)
+    # (required for patroni.yml.j2 to skip standby_cluster config block)
+    _cluster_is_standby: false
+  collections:
+    - community.postgresql
+
+  pre_tasks:
+    - name: Starting PostgreSQL Cluster Installation
+      ansible.builtin.debug:
+        msg: "Installing PostgreSQL {{ postgresql_version }} with Patroni + etcd + pgbackrest + pg_exporter + HAProxy + Keepalived"
+
+  roles:
+    - role: roles/pg_cluster
+
+  post_tasks:
+    - name: PostgreSQL Cluster Installation Completed
+      ansible.builtin.debug:
+        msg: "PostgreSQL {{ postgresql_version }} cluster installation completed successfully!"
+
+# Full install:
+#   ansible-playbook -i hosts.yml playbook-install-pg-cluster.yml --vault-password-file=vault-pass
+#
+# Reinitialize cluster (after failure):
+#   ansible-playbook -i hosts.yml playbook-install-pg-cluster.yml --vault-password-file=vault-pass -e reinit_cluster=true
+#
+# Reinitialize and clean backups:
+#   ansible-playbook -i hosts.yml playbook-install-pg-cluster.yml --vault-password-file=vault-pass -e reinit_cluster=true -e cleanup_pgbackrest_backups=true
+#
+# Run specific task only:
+#   ansible-playbook -i hosts.yml playbook-install-pg-cluster.yml --vault-password-file=vault-pass --tags haproxy,keepalived
