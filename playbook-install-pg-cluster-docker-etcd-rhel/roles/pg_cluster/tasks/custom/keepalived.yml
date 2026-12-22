@@ -9,6 +9,13 @@
     state: present
   environment: "{{ proxy_env | default({}) }}"
 
+# Minimal CentOS Stream 9 images do not ship /etc/sysctl.d, so create it before writing into it
+- name: Ensure /etc/sysctl.d exists
+  ansible.builtin.file:
+    path: /etc/sysctl.d
+    state: directory
+    mode: "0755"
+
 - name: Allow binding to non-local IPs and preserve secondary addresses on primary removal
   ansible.builtin.copy:
     dest: /etc/sysctl.d/99-keepalived.conf

@@ -30,6 +30,7 @@ consul_secret.yml
 course-udemy-amazon-aurora-postgres/*
 */poc/*
 
+authorized_keys
 vault-pass
 .venv
 venv

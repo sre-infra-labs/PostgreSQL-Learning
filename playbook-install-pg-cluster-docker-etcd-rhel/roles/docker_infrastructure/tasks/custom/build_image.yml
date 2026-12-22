@@ -5,9 +5,22 @@
   failed_when: false
   changed_when: false
 
+- name: Verify controller SSH public key exists (baked into the image as ansible's authorized_keys)
+  ansible.builtin.stat:
+    path: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519.pub"
+  register: _ssh_pubkey
+  when: image_inspect.rc != 0
+
+- name: Fail if the public key is missing
+  ansible.builtin.assert:
+    that: _ssh_pubkey.stat.exists
+    fail_msg: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519.pub not found — create a key or change the COPY line in the Dockerfile"
+  when: image_inspect.rc != 0
+
 - name: Build pg_centos_image Docker image from project Dockerfile
   ansible.builtin.command: >
     docker build -t {{ pg_node_image }}
+    --build-context sshkey={{ lookup('env', 'HOME') }}/.ssh
     -f {{ pg_node_dockerfile_path }}/Dockerfile
     {{ pg_node_dockerfile_path }}
   register: build_result

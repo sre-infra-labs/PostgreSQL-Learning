@@ -52,6 +52,14 @@ RUN useradd -m -s /bin/bash ansible \
     && chmod 700 /home/ansible/.ssh \
     && chown -R ansible:ansible /home/ansible/.ssh
 
+# Install the controller's public key so `ssh ansible@<container>` works (key auth only).
+# 'sshkey' is a named build context = the host's ~/.ssh directory, passed at build time with
+#   docker build --build-context sshkey=$HOME/.ssh ...
+# Only id_ed25519.pub is copied into the image; private keys are never added to a layer.
+COPY --from=sshkey id_ed25519.pub /home/ansible/.ssh/authorized_keys
+RUN chown ansible:ansible /home/ansible/.ssh/authorized_keys \
+    && chmod 600 /home/ansible/.ssh/authorized_keys
+
 # Enable SSH service
 RUN systemctl enable sshd
 

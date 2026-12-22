@@ -210,7 +210,7 @@ docker rmi pg_centos_image:latest
 
 # Rebuild the Image
 cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd-rhel-rhel/
-docker build --no-cache -t pg_centos_image:latest -f Dockerfile .
+docker build --no-cache --build-context sshkey=$HOME/.ssh -t pg_centos_image:latest -f Dockerfile .
 
 # Verify the Image Was Built
 docker images | grep pg_centos_image
@@ -260,6 +260,26 @@ ansible-playbook -i hosts.yml playbook-install-primary-cluster.yml --vault-passw
 # Verify cluster status
 docker exec docpg-cls2-pg1 patronictl -c /etc/patroni/patroni.yml list
 docker exec docpg-cls2-pg1 sudo -u postgres psql -c "select version();"
+
+# Add public key to authorized keys for ssh
+for c in docpg-cls2-pg1 docpg-cls2-pg2 docpg-cls2-pg3; do
+  docker exec -i "$c" sh -c 'mkdir -p /home/ansible/.ssh && cat >> /home/ansible/.ssh/authorized_keys && chown -R ansible:ansible /home/ansible/.ssh && chmod 700 /home/ansible/.ssh && chmod 600 /home/ansible/.ssh/authorized_keys' < ~/.ssh/id_ed25519.pub
+done
+
+# Add hosts entries
+sudo nano /etc/hosts
+  # Docker containers: Centos
+  172.18.0.20 docpg-cls2-writer
+  172.18.0.21 docpg-cls2-pg1
+  172.18.0.22 docpg-cls2-pg2
+  172.18.0.23 docpg-cls2-pg3
+  172.18.0.24 docpg-cls2-pg4
+  172.18.0.25 docpg-cls2-pg5
+  172.18.0.26 docpg-cls2-pg6
+
+# Validate ssh & pg connectivity
+ssh ansible@docpg-cls2-pg1 'whoami'
+psql -h docpg-cls2-pg1 -U postgres
 ```
 
 ## Standby Cluster Setup
@@ -301,7 +321,16 @@ docker exec docpg-cls2-pg4 patronictl -c /etc/patroni/patroni.yml list
 
 # Verify docpg-cls2-pg4 can reach primary cluster leader
 docker exec docpg-cls2-pg4 psql -h 172.18.0.20 -p 5432 -U postgres -c "SELECT 1;"
+
+
+# Add public key to authotized keys for ssh
+for c in docpg-cls2-pg1 docpg-cls2-pg2 docpg-cls2-pg3; do
+  docker exec -i "$c" sh -c 'mkdir -p /home/ansible/.ssh && cat >> /home/ansible/.ssh/authorized_keys && chown -R ansible:ansible /home/ansible/.ssh && chmod 700 /home/ansible/.ssh && chmod 600 /home/ansible/.ssh/authorized_keys' < ~/.ssh/id_ed25519.pub
+done
+
+ssh ansible@docpg-cls2-pg1 'whoami'
 ```
+
 
 ---
 
