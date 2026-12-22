@@ -19,8 +19,8 @@
 # ---------------------------------------------------------------------------
 # patronictl convenience — export PATRONICTL_CONFIG_FILE so -c flag is not needed.
 # Covers interactive sessions (ssh, docker exec -it ... bash).
-# For direct docker exec (docker exec pg1 patronictl ...) use:
-#   docker exec -e PATRONICTL_CONFIG_FILE=/etc/patroni/patroni.yml pg1 patronictl list
+# For direct docker exec (docker exec podpg-cls1-podpg-cls1-pg1 patronictl ...) use:
+#   docker exec -e PATRONICTL_CONFIG_FILE=/etc/patroni/patroni.yml podpg-cls1-podpg-cls1-pg1 patronictl list
 # ---------------------------------------------------------------------------
 - name: Set PATRONICTL_CONFIG_FILE in /etc/environment
   ansible.builtin.lineinfile:
@@ -125,7 +125,7 @@
 
 # --- Start Patroni on Leader first, then Replicas ---
 
-- name: Start Patroni on Leader (initializes the cluster)
+- name: Start Patroni on Primary Cluster Leader (initializes the cluster)
   block:
     - name: Start and enable Patroni service on leader
       ansible.builtin.systemd:
@@ -151,9 +151,11 @@
       until: leader_check.status == 200
       retries: 30
       delay: 5
-  when: inventory_hostname in groups['leader']
+  when:
+    - inventory_hostname in groups['primary_cluster_leader']
+    - pg_cluster_activate_services | default(true)
 
-- name: Start Patroni on Replicas (stream from leader)
+- name: Start Patroni on Primary Cluster Replicas (stream from leader)
   block:
     - name: Start and enable Patroni service on replicas
       ansible.builtin.systemd:
@@ -169,4 +171,26 @@
         state: started
         timeout: 300
         delay: 10
-  when: inventory_hostname in groups['replica']
+  when:
+    - inventory_hostname in groups['primary_cluster_replica']
+    - pg_cluster_activate_services | default(true)
+
+- name: Start Patroni on Standby Cluster nodes (stream from primary cluster)
+  block:
+    - name: Start and enable Patroni service on standby cluster node
+      ansible.builtin.systemd:
+        name: patroni
+        state: restarted
+        enabled: true
+        daemon_reload: true
+
+    - name: Wait for Patroni REST API to become available on standby cluster node
+      ansible.builtin.wait_for:
+        port: "{{ patroni_restapi_port }}"
+        host: "0.0.0.0"
+        state: started
+        timeout: 300
+        delay: 10
+  when:
+    - inventory_hostname in groups['standby_cluster']
+    - pg_cluster_activate_services | default(true)

@@ -4,7 +4,6 @@
 debug: true
 
 # patroni_cluster_name and pgbackrest_stanza_name are defined per group in hosts.yml.
-# use_single_etcd_cluster=true override is applied via set_fact in roles/pg_cluster/tasks/main.yml.
 
 # Replica cloning — skip pgbackrest (replicas have no local repo backup) and go straight to
 # pg_basebackup. checkpoint=spread is safe for basebackup from both a primary and a standby
@@ -22,7 +21,7 @@ basebackup:
 # cleanup_pgbackrest_backups: true
 
 # PostgreSQL version (PGDG repo)
-postgresql_version: "18"
+postgresql_version: "14"
 postgresql_port: "5432"
 
 # Hardware info (Docker container resources — adjust based on your Mac's allocation)
@@ -41,9 +40,8 @@ db_name: "dba"
 db_user_rw: dba_rw
 db_user_ro: dba_ro
 
-# Docker network — pre-existing lab-network (172.18.0.0/16)
-# All lab containers (postgres, mongo, cadvisor, etc.) already use this network
-docker_network_name: "lab-network"
+# Docker network (docker_network, docker_network_subnet) are defined in hosts.yml
+# under all.vars and are the single source of truth — no override needed here.
 
 # etcd DCS — runs INSIDE each pg container (3-member cluster)
 # etcd_hosts is auto-built from inventory IPs in defaults/main.yml — no override needed
@@ -67,8 +65,8 @@ haproxy_stats_user: admin
 # Keepalived VRRP settings (installed inside each pg container)
 # VIP 172.18.0.10 floats to whichever node is the Patroni primary
 # Connect via VIP:5000 (write) or VIP:5001 (read) for fully HA access
-keepalived_vip: "172.18.0.10"          # primary/write VIP → always points to Patroni leader
-keepalived_replica_vip: "172.18.0.9"  # replica VIP → sync standby (sync mode) or any healthy replica
+keepalived_vip: "{{ docpg_cls1_writer }}"   # primary/write VIP → always points to Patroni leader (from hosts.yml)
+keepalived_replica_vip: "{{ docpg_cls1_reader }}"  # replica VIP → sync standby (sync mode) or any healthy replica
 keepalived_vip_prefix: "24"
 keepalived_interface: "eth0"
 keepalived_virtual_router_id: 51      # VI_PRIMARY=51, VI_REPLICA=52

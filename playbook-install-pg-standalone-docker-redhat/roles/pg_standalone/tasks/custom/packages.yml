@@ -1,0 +1,61 @@
+---
+- name: Begin pg_standalone/custom/packages.yml
+  ansible.builtin.debug:
+    msg: "Installing system and PostgreSQL {{ postgresql_version }} packages"
+
+- name: Install system packages
+  ansible.builtin.dnf:
+    name: "{{ system_packages }}"
+    state: present
+  register: _sys_pkg_result
+  until: _sys_pkg_result is success
+  retries: 1
+  delay: 2
+  environment: "{{ proxy_env | default({}) }}"
+
+- name: Install PostgreSQL {{ postgresql_version }} required packages
+  ansible.builtin.dnf:
+    name: "{{ postgres_packages_required }}"
+    state: present
+  register: _pg_pkg_result
+  until: _pg_pkg_result is success
+  retries: 1
+  delay: 2
+  environment: "{{ proxy_env | default({}) }}"
+
+- name: Install optional PostgreSQL extensions (skip if not yet in PGDG for PG{{ postgresql_version }})
+  ansible.builtin.dnf:
+    name: "{{ item }}"
+    state: present
+  loop: "{{ postgres_packages_optional }}"
+  register: pg_ext_status
+  ignore_errors: true
+  environment: "{{ proxy_env | default({}) }}"
+
+- name: Report skipped optional extensions
+  ansible.builtin.debug:
+    msg: "Optional extension not available (skipped): {{ item.item }}"
+  loop: "{{ pg_ext_status.results }}"
+  when: item.failed | default(false)
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Ensure postgres user exists
+  ansible.builtin.user:
+    name: "{{ postgres_user }}"
+    shell: /bin/bash
+    state: present
+
+# The home directory is a fresh Docker named volume (root-owned on first mount),
+# so make sure postgres can create <ver>/data, archive and scripts under it.
+- name: Ensure postgres home directory is owned by postgres
+  ansible.builtin.file:
+    path: "{{ postgresql_home_dir }}"
+    state: directory
+    owner: "{{ postgres_user }}"
+    group: "{{ postgres_user }}"
+    mode: '0700'
+
+- name: End pg_standalone/custom/packages.yml
+  ansible.builtin.debug:
+    msg: "Package installation complete"

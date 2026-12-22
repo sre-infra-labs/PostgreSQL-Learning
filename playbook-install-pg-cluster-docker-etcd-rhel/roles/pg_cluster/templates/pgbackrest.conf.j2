@@ -1,0 +1,35 @@
+
+[global]
+repo1-type={{ pgbackrest_repo1_type | default('posix') }}
+{% if pgbackrest_repo1_type | default('posix') == 's3' %}
+# S3-compatible repo (floci on the Ryzen9 host, reached via the lab-network gateway)
+repo1-s3-bucket={{ pgbackrest_s3_bucket }}
+repo1-s3-endpoint={{ pgbackrest_s3_endpoint }}
+repo1-s3-region={{ pgbackrest_s3_region }}
+repo1-s3-uri-style={{ pgbackrest_s3_uri_style | default('path') }}
+repo1-s3-key={{ pgbackrest_s3_key }}
+repo1-s3-key-secret={{ pgbackrest_s3_key_secret }}
+repo1-storage-verify-tls={{ pgbackrest_s3_verify_tls | default('n') }}
+repo1-path={{ pgbackrest_s3_path | default('/pgbackrest') }}
+{% else %}
+repo1-path={{ pgbackrest_repo1_path | default('/var/lib/pgbackrest') }}
+{% endif %}
+repo1-retention-full={{ pgbackrest_repo1_retention_full | default(7) }}
+repo1-retention-archive-type=full
+
+log-level-console=info
+log-level-file=debug
+
+# Parallel workers for async archiving (WAL spooling)
+process-max=4
+compress-type={{ pgbackrest_compress_type | default('lz4') }}
+compress-level=3
+
+# Asynchronous WAL archiving with spooling
+archive-async=y
+spool-path=/var/spool/pgbackrest
+archive-queue-max=268435456
+archive-timeout=1800
+
+[{{ pgbackrest_stanza_name }}]
+pg1-path={{ pgbackrest_pg1_path | default(postgresql_data_dir) }}

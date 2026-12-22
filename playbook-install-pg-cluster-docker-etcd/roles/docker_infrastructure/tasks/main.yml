@@ -13,7 +13,7 @@
   include_tasks: custom/network.yml
   tags: network
 
-- name: Build pg-cluster-node Docker image
+- name: Build pg_ubuntu_image Docker image
   include_tasks: custom/build_image.yml
   tags: image
 
