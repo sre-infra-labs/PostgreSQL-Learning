@@ -10,7 +10,6 @@ RUN dnf -y install --setopt=install_weak_deps=False \
         sudo \
         python3 \
         python3-pip \
-        curl \
         wget \
         gnupg2 \
         ca-certificates \

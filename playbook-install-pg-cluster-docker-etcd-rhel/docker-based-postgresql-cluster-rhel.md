@@ -197,7 +197,7 @@ This setup uses **Docker** on macOS with **CentOS Stream 9** containers (PGDG RP
 ## Build docker image to use in the cluster
 
 ```bash
-cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd/
+cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd-rhel-rhel/
 
 # Stop and Remove Existing Containers
 docker stop docpg-cls2-pg4 docpg-cls2-pg5 docpg-cls2-pg6 docpg-cls2-pg1 docpg-cls2-pg2 docpg-cls2-pg3 2>/dev/null || true
@@ -209,7 +209,7 @@ docker rm docpg-cls2-pg4 docpg-cls2-pg5 docpg-cls2-pg6 docpg-cls2-pg1 docpg-cls2
 docker rmi pg_centos_image:latest
 
 # Rebuild the Image
-cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd/
+cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd-rhel-rhel/
 docker build --no-cache -t pg_centos_image:latest -f Dockerfile .
 
 # Verify the Image Was Built
@@ -225,7 +225,7 @@ grep -n "image:" playbook-setup-primary-cluster-containers.yml playbook-setup-st
 This will create patroni based `primary cluster` with `write copy`.
 
 ```bash
-cd ~/Documents/Github/Personal/PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd
+cd ~/Documents/Github/Personal/PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd-rhel
 
 # docker stop docpg-cls2-pg6 docpg-cls2-pg5 docpg-cls2-pg4
 # docker rm docpg-cls2-pg6 docpg-cls2-pg5 docpg-cls2-pg4
@@ -267,7 +267,7 @@ docker exec docpg-cls2-pg1 sudo -u postgres psql -c "select version();"
 This will create patroni based `standby cluster` that receives streaming replication from primary cluster, and can be promoted to primary if needed.
 
 ```bash
-cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd/
+cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd-rhel-rhel/
 
 # Phase 0: Validate ansible hosts
 ansible-inventory -i hosts.yml --graph

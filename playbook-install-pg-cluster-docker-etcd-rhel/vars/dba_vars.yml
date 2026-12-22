@@ -17,9 +17,8 @@ basebackup:
   - { option: "checkpoint", value: "spread" }
 
 # pgBackRest repo — S3 (floci running on the Ryzen9 host). Set to 'posix' to use the shared pg-backups volume.
-# Keys are read from the controller environment so no secret is stored in this file:
-#   export PGBACKREST_S3_ACCESS_KEY=...  PGBACKREST_S3_SECRET_KEY=...
-# (floci profile in ~/.aws/credentials; bucket must exist: aws s3 mb s3://pgbackrest-docpg-cls2)
+# Keys live in the encrypted sensitive-values vault file as PGBACKREST_S3_ACCESS_KEY / PGBACKREST_S3_SECRET_KEY.
+# (bucket must exist: aws s3 mb s3://pgbackrest-docpg-cls2)
 pgbackrest_repo1_type: "s3"
 pgbackrest_s3_bucket: "pgbackrest-docpg-cls2"
 pgbackrest_s3_endpoint: "http://172.18.0.1:4566"   # plain HTTP; pgBackRest needs the http:// prefix
@@ -27,15 +26,15 @@ pgbackrest_s3_region: "ap-south-1"
 pgbackrest_s3_uri_style: "path"
 pgbackrest_s3_verify_tls: "n"
 pgbackrest_s3_path: "/pgbackrest"                  # prefix inside the bucket
-pgbackrest_s3_key: "{{ lookup('env', 'PGBACKREST_S3_ACCESS_KEY') }}"
-pgbackrest_s3_key_secret: "{{ lookup('env', 'PGBACKREST_S3_SECRET_KEY') }}"
+pgbackrest_s3_key: "{{ PGBACKREST_S3_ACCESS_KEY | default('') }}"          # from sensitive-values (vault)
+pgbackrest_s3_key_secret: "{{ PGBACKREST_S3_SECRET_KEY | default('') }}"   # from sensitive-values (vault)
 
 # ReInit Standby — set to true ONLY when rebuilding after a failure (skips package install)
 # reinit_cluster: true
 # cleanup_pgbackrest_backups: true
 
 # PostgreSQL version (PGDG repo)
-postgresql_version: "14"
+postgresql_version: "16"
 postgresql_port: "5432"
 
 # Hardware info (Docker container resources — adjust based on your Mac's allocation)

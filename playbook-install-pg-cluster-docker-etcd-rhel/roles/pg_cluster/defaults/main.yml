@@ -23,8 +23,7 @@ system_packages:
   - jq
   - acl
   - libpq-devel
-  - curl
-  - iputils
+  - iputils          # curl binary comes from curl-minimal (preinstalled; installing 'curl' conflicts)
   - iproute
   - gnupg2
   - wget

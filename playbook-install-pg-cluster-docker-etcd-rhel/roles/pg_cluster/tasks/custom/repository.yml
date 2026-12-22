@@ -54,6 +54,17 @@
   failed_when: false
   changed_when: false
 
+# postgresql<ver>-devel needs perl(IPC::Run), which ships in CentOS Stream 9's CRB repo (disabled by default)
+- name: Install dnf-plugins-core (for config-manager)
+  ansible.builtin.dnf:
+    name: dnf-plugins-core
+    state: present
+
+- name: Enable CRB repository (provides perl-IPC-Run for PostgreSQL devel packages)
+  ansible.builtin.command: dnf config-manager --set-enabled crb
+  register: _crb_enable
+  changed_when: false
+
 - name: Refresh dnf metadata to pick up PGDG packages
   ansible.builtin.dnf:
     update_cache: true
