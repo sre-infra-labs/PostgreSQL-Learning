@@ -280,6 +280,11 @@ sudo nano /etc/hosts
 # Validate ssh & pg connectivity
 ssh ansible@docpg-cls2-pg1 'whoami'
 psql -h docpg-cls2-pg1 -U postgres
+
+# give patroni.yml access to others
+for c in docpg-cls2-pg1 docpg-cls2-pg2 docpg-cls2-pg3 docpg-cls2-pg4 docpg-cls2-pg5 docpg-cls2-pg6; do
+  docker exec -i "$c" sh -c 'sudo chmod o+x /etc/patroni && sudo chmod o+r /etc/patroni/patroni.yml'
+done
 ```
 
 ## Standby Cluster Setup
@@ -330,6 +335,11 @@ for c in docpg-cls2-pg4 docpg-cls2-pg5 docpg-cls2-pg6; do
 done
 
 ssh ansible@docpg-cls2-pg4 'whoami'
+
+# give patroni.yml access to others
+for c in docpg-cls2-pg1 docpg-cls2-pg2 docpg-cls2-pg3 docpg-cls2-pg4 docpg-cls2-pg5 docpg-cls2-pg6; do
+  docker exec -i "$c" sh -c 'sudo chmod o+x /etc/patroni && sudo chmod o+r /etc/patroni/patroni.yml'
+done
 ```
 
 
