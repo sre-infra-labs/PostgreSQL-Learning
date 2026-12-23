@@ -4,7 +4,7 @@
 ---
 # Cluster identity — already set in hosts.yml but can be overridden per group if needed
 # pgbackrest_stanza_name: "docpg-cls1"
-# patroni_cluster_name: "docpg-cls1-dc2"
+# patroni_cluster_name: "docpg-cls1"
 
 # Standby cluster specific: operates as a cascading standby of primary cluster
 # (follows the primary cluster leader via standby_cluster config in Patroni)

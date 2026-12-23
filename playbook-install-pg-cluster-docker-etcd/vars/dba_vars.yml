@@ -85,6 +85,6 @@ pgbackrest_s3_endpoint: "http://172.18.0.1:4566"   # plain HTTP; pgBackRest need
 pgbackrest_s3_region: "ap-south-1"
 pgbackrest_s3_uri_style: "path"
 pgbackrest_s3_verify_tls: "n"
-pgbackrest_s3_path: "/pgbackrest"                  # prefix inside the bucket; the template appends /<stanza_name>/<patroni_cluster_name>
+pgbackrest_s3_path: "/pgbackrest"                  # prefix inside the bucket; the template appends /<stanza_name>, plus /<patroni_cluster_name> only when it differs from the stanza name
 pgbackrest_s3_key: "{{ PGBACKREST_S3_ACCESS_KEY | default('') }}"          # from sensitive-values (vault)
 pgbackrest_s3_key_secret: "{{ PGBACKREST_S3_SECRET_KEY | default('') }}"   # from sensitive-values (vault)

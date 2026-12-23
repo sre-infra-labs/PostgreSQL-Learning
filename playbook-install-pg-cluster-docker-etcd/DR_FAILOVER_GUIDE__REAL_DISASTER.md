@@ -40,10 +40,10 @@ cd ~/GitHub/PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd
 ```bash
 echo "=== Primary Cluster (docpg-cls1-pg1) ==="
 docker exec docpg-cls1-pg1 \
-    patronictl -c /etc/patroni/patroni.yml show-config docpg-cls1-dc2 | grep -A5 standby_cluster
+    patronictl -c /etc/patroni/patroni.yml show-config docpg-cls1 | grep -A5 standby_cluster
 echo "=== Standby Cluster (docpg-cls1-pg4) ==="
 docker exec docpg-cls1-pg4 \
-    patronictl -c /etc/patroni/patroni.yml show-config docpg-cls1-dc2 | grep -A5 standby_cluster
+    patronictl -c /etc/patroni/patroni.yml show-config docpg-cls1 | grep -A5 standby_cluster
 
 echo "=== Primary Cluster (docpg-cls1-pg1) ==="
 docker exec docpg-cls1-pg1 \
@@ -57,10 +57,10 @@ docker exec docpg-cls1-pg4 \
 ```
 |------------$ echo "=== Primary Cluster (docpg-cls1-pg1) ==="
 docker exec docpg-cls1-pg1 \
-    patronictl -c /etc/patroni/patroni.yml show-config docpg-cls1-dc2 | grep -A5 standby_cluster
+    patronictl -c /etc/patroni/patroni.yml show-config docpg-cls1 | grep -A5 standby_cluster
 echo "=== Standby Cluster (docpg-cls1-pg4) ==="
 docker exec docpg-cls1-pg4 \
-    patronictl -c /etc/patroni/patroni.yml show-config docpg-cls1-dc2 | grep -A5 standby_cluster
+    patronictl -c /etc/patroni/patroni.yml show-config docpg-cls1 | grep -A5 standby_cluster
 
 === Primary Cluster (docpg-cls1-pg1) ===
   standby_cluster_slot:
@@ -89,7 +89,7 @@ docker exec docpg-cls1-pg4 \
     patronictl -c /etc/patroni/patroni.yml list
 
 === Primary Cluster (docpg-cls1-pg1) ===
-+ Cluster: docpg-cls1-dc1 (7649716325149331488) --+-----------+----+-----------+------------------+
++ Cluster: docpg-cls1 (7649716325149331488) --+-----------+----+-----------+------------------+
 | Member         | Host        | Role         | State     | TL | Lag in MB | Tags             |
 +----------------+-------------+--------------+-----------+----+-----------+------------------+
 | docpg-cls1-pg1 | 172.18.0.11 | Leader       | running   |  2 |           |                  |
@@ -101,7 +101,7 @@ docker exec docpg-cls1-pg4 \
 +----------------+-------------+--------------+-----------+----+-----------+------------------+
 
 === Standby Cluster (docpg-cls1-pg4) ===
-+ Cluster: docpg-cls1-dc2 (7649716325149331488) ----+-----------+----+-----------+------------------+
++ Cluster: docpg-cls1 (7649716325149331488) ----+-----------+----+-----------+------------------+
 | Member         | Host        | Role           | State     | TL | Lag in MB | Tags             |
 +----------------+-------------+----------------+-----------+----+-----------+------------------+
 | docpg-cls1-pg4 | 172.18.0.14 | Standby Leader | streaming |  2 |           |                  |
@@ -169,7 +169,7 @@ At the same time, provision a permanent physical slot (`standby_cluster_slot`) s
   # In real disaster, we don't want wal logs to fill the disk. So NOT creating a physical slot at same time
 docker exec docpg-cls1-pg4 \
   patronictl -c /etc/patroni/patroni.yml \
-  edit-config docpg-cls1-dc2 --force \
+  edit-config docpg-cls1 --force \
   --set "standby_cluster=null" \
   --set "slots.standby_cluster_slot.type=physical"
 
@@ -182,7 +182,7 @@ docker exec docpg-cls1-pg4 \
 ```
 |------------$ docker exec docpg-cls1-pg4 \
   patronictl -c /etc/patroni/patroni.yml \
-  edit-config docpg-cls1-dc2 --force \
+  edit-config docpg-cls1 --force \
   --set "standby_cluster=null"
 
 --- 
@@ -203,7 +203,7 @@ Configuration changed
 
 |------------$ docker exec docpg-cls1-pg4 \
   patronictl -c /etc/patroni/patroni.yml \
-  edit-config docpg-cls1-dc2 --force \
+  edit-config docpg-cls1 --force \
   --set "slots.standby_cluster_slot.type=physical"
 
 --- 
@@ -223,7 +223,7 @@ Configuration changed
 
 |------------$ docker exec docpg-cls1-pg4 \
     patronictl -c /etc/patroni/patroni.yml list
-+ Cluster: docpg-cls1-dc2 (7649716325149331488) --+-----------+----+-----------+------------------+
++ Cluster: docpg-cls1 (7649716325149331488) --+-----------+----+-----------+------------------+
 | Member         | Host        | Role         | State     | TL | Lag in MB | Tags             |
 +----------------+-------------+--------------+-----------+----+-----------+------------------+
 | docpg-cls1-pg4 | 172.18.0.14 | Leader       | running   |  3 |           |                  |
@@ -320,7 +320,7 @@ docker start docpg-cls1-pg1 docpg-cls1-pg2 docpg-cls1-pg3
 
 ```bash
 # Set to maintenance mode
-docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml pause --wait docpg-cls1-dc1
+docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml pause --wait docpg-cls1
 
 # Verify maintenance mode
 docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml list
@@ -332,7 +332,7 @@ docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml list
 root@docpg-cls1-pg1:/# 
 root@docpg-cls1-pg1:/# patronictl list
 
-+ Cluster: docpg-cls1-dc1 (7649716325149331488) --+-----------+----+-----------+------------------+
++ Cluster: docpg-cls1 (7649716325149331488) --+-----------+----+-----------+------------------+
 | Member         | Host        | Role         | State     | TL | Lag in MB | Tags             |
 +----------------+-------------+--------------+-----------+----+-----------+------------------+
 | docpg-cls1-pg1 | 172.18.0.11 | Leader       | running   |  3 |           |                  |
@@ -360,7 +360,7 @@ The old primary cluster will connect to the new primary (pg4) and stream using t
 # Update cluster 
 docker exec docpg-cls1-pg1 \
   patronictl -c /etc/patroni/patroni.yml \
-  edit-config docpg-cls1-dc1 --force \
+  edit-config docpg-cls1 --force \
   --set "standby_cluster.host=docpg-cls1-pg4" \
   --set "standby_cluster.port=5432" \
   --set "standby_cluster.primary_slot_name=standby_cluster_slot" \
@@ -374,7 +374,7 @@ docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml list
 ```
 |------------$ docker exec docpg-cls1-pg1 \
   patronictl -c /etc/patroni/patroni.yml \
-  edit-config docpg-cls1-dc1 --force \
+  edit-config docpg-cls1 --force \
   --set "standby_cluster.host=docpg-cls1-pg4" \
   --set "standby_cluster.port=5432" \
   --set "standby_cluster.primary_slot_name=standby_cluster_slot" \
@@ -400,7 +400,7 @@ Configuration changed
 
 
 root@docpg-cls1-pg1:/# patronictl -c /etc/patroni/patroni.yml list
-+ Cluster: docpg-cls1-dc1 (7650002457948901374) ----+-----------+----+-----------+------------------+
++ Cluster: docpg-cls1 (7650002457948901374) ----+-----------+----+-----------+------------------+
 | Member         | Host        | Role           | State     | TL | Lag in MB | Tags             |
 +----------------+-------------+----------------+-----------+----+-----------+------------------+
 | docpg-cls1-pg1 | 172.18.0.11 | Standby Leader | running   | 11 |           |                  |
@@ -412,7 +412,7 @@ root@docpg-cls1-pg1:/# patronictl -c /etc/patroni/patroni.yml list
 +----------------+-------------+----------------+-----------+----+-----------+------------------+
 
 root@docpg-cls1-pg4:/# patronictl -c /etc/patroni/patroni.yml list
-+ Cluster: docpg-cls1-dc2 (7650002457948901374) ------+----+-----------+
++ Cluster: docpg-cls1 (7650002457948901374) ------+----+-----------+
 | Member         | Host        | Role   | State   | TL | Lag in MB |
 +----------------+-------------+--------+---------+----+-----------+
 | docpg-cls1-pg4 | 172.18.0.14 | Leader | running | 10 |           |
@@ -445,7 +445,7 @@ patronictl -c /etc/patroni/patroni.yml failover --candidate docpg-cls1-pg4 --for
 ```bash
 echo "=== Resume old primary cluster (pg1/pg2/pg3) ==="
 docker exec docpg-cls1-pg1 \
-  patronictl -c /etc/patroni/patroni.yml resume --wait docpg-cls1-dc1
+  patronictl -c /etc/patroni/patroni.yml resume --wait docpg-cls1
 
 # Check the cluster(s) state
 echo "=== Check new primary cluster (pg4) ==="
@@ -457,7 +457,7 @@ docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml list
 > Output -
 
 ```
-root@docpg-cls1-pg1:/# patronictl -c /etc/patroni/patroni.yml resume --wait docpg-cls1-dc1
+root@docpg-cls1-pg1:/# patronictl -c /etc/patroni/patroni.yml resume --wait docpg-cls1
 
 'resume' request sent, waiting until it is recognized by all nodes
 Success: cluster management is resumed
@@ -470,7 +470,7 @@ echo "=== Check new standby cluster (pg1/pg2/pg3) ==="
 docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml list
 
 === Check new primary cluster (pg4) ===
-+ Cluster: docpg-cls1-dc1 (7649716325149331488) --+-----------+----+-----------+------------------+
++ Cluster: docpg-cls1 (7649716325149331488) --+-----------+----+-----------+------------------+
 | Member         | Host        | Role         | State     | TL | Lag in MB | Tags             |
 +----------------+-------------+--------------+-----------+----+-----------+------------------+
 | docpg-cls1-pg4 | 172.18.0.14 | Leader       | running   |  7 |           |                  |
@@ -482,7 +482,7 @@ docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml list
 +----------------+-------------+--------------+-----------+----+-----------+------------------+
 
 === Check new standby cluster (pg1/pg2/pg3) ===
-+ Cluster: docpg-cls1-dc2 (7649716325149331488) ---------+----+-----------+------------------+
++ Cluster: docpg-cls1 (7649716325149331488) ---------+----+-----------+------------------+
 | Member         | Host        | Role    | State     | TL | Lag in MB | Tags             |
 +----------------+-------------+---------+-----------+----+-----------+------------------+
 | docpg-cls1-pg1 | 172.18.0.11 | Replica | stopped   |    |   unknown |                  |
