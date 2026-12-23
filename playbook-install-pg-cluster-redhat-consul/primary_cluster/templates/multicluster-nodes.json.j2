@@ -1,0 +1,5 @@
+{
+{% for g in ['primary_cluster', 'standby_cluster'] %}
+  "{{ g }}": [{% for h in multidc_nodes[g] %}"{{ h }}"{% if not loop.last %}, {% endif %}{% endfor %}]{% if not loop.last %},{% endif %}
+{% endfor %}
+}

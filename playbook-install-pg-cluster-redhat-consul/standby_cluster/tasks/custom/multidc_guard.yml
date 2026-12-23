@@ -1,0 +1,65 @@
+---
+# Multi-DC start guard (Consul-based DCs). All tasks for it live in this file.
+#  A. guard script                  -> /usr/local/bin/patroni_multidc_guard.sh
+#  B. systemd drop-in               -> patroni.service runs the guard as ExecStartPre
+#  D. node list (multicluster-nodes.json) -> data directory (written once it is initialised)
+#
+# The node names come from multidc_nodes (defaults/main.yml), because each DC has its own
+# inventory file. Keep multidc_nodes in sync with hosts__multi_datacenter.yml.
+# Automatic rejoin is NOT part of this role: promote/demote is handled by multi_dc_failover.
+
+# ---------------------------------------------------------------- A + B
+- name: Deploy multi-DC guard script
+  ansible.builtin.template:
+    src: patroni_multidc_guard.sh.j2
+    dest: /usr/local/bin/patroni_multidc_guard.sh
+    owner: root
+    group: root
+    mode: '0755'
+  tags: multidc_guard
+
+- name: Ensure systemd drop-in directory for patroni exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/patroni.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  tags: multidc_guard
+
+- name: Add guard as ExecStartPre of patroni.service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/patroni.service.d/multidc-guard.conf
+    content: |
+      # Managed by Ansible (roles/pg_cluster/tasks/custom/multidc_guard.yml)
+      [Service]
+      ExecStartPre=/usr/local/bin/patroni_multidc_guard.sh
+      RestartPreventExitStatus=77
+    owner: root
+    group: root
+    mode: '0644'
+  register: _multidc_dropin
+  tags: multidc_guard
+
+- name: Reload systemd after guard drop-in change
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: _multidc_dropin.changed
+  tags: multidc_guard
+
+# ---------------------------------------------------------------- D
+- name: Check whether PostgreSQL data directory is initialised
+  ansible.builtin.stat:
+    path: "{{ postgresql_data_dir }}/PG_VERSION"
+  register: _pgdata_initialised
+  tags: multidc_guard
+
+- name: Write multicluster-nodes.json (nodes of every DC cluster)
+  ansible.builtin.template:
+    src: multicluster-nodes.json.j2
+    dest: "{{ postgresql_data_dir }}/multicluster-nodes.json"
+    owner: postgres
+    group: postgres
+    mode: '0640'
+  when: _pgdata_initialised.stat.exists
+  tags: multidc_guard

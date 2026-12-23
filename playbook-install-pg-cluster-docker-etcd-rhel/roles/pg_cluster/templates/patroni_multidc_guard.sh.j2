@@ -1,0 +1,65 @@
+#!/bin/sh
+# Multi-DC start guard. Managed by Ansible (roles/pg_cluster) - do not edit on the node.
+# Runs as ExecStartPre of patroni.service (user postgres), so a blocked node never starts
+# Patroni, and therefore never starts PostgreSQL (no timeline change).
+#
+# Exit 0  = start allowed
+# Exit 77 = start blocked (patroni.service has RestartPreventExitStatus=77)
+#
+# Rule: if this node's cluster is configured as PRIMARY (no standby_cluster in the DCS)
+# and any node of another data-center cluster is a writer, the node must not start.
+
+NODES_JSON="{{ postgresql_data_dir }}/multicluster-nodes.json"
+PATRONI_CFG="/etc/patroni/patroni.yml"
+API_PORT="{{ patroni_restapi_port }}"
+LOG="/var/log/postgresql/multidc-guard.log"
+ME="$(hostname -s)"
+
+log() {
+  echo "$(date '+%F %T') [$ME] $*" >> "$LOG" 2>/dev/null
+  echo "$*" >&2
+}
+
+block() {
+  log "BLOCK: $*"
+  exit 77
+}
+
+# 1. No node list yet (first bootstrap, before the playbook wrote it): allow.
+if [ ! -f "$NODES_JSON" ]; then
+  log "WARN: $NODES_JSON missing, guard skipped"
+  exit 0
+fi
+
+# 2. Nodes of the OTHER data-center cluster(s).
+OTHERS=$(python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1])); me = sys.argv[2]
+own = [k for k, v in d.items() if me in v]
+if not own:
+    sys.exit(1)
+print(" ".join(sorted({n for k, v in d.items() if k not in own for n in v})))
+' "$NODES_JSON" "$ME") || block "$ME is not listed in $NODES_JSON"
+
+# 3. Standby cluster? Read the DCS config (etcd). Unreadable DCS = block.
+if ! CFG=$(patronictl -c "$PATRONI_CFG" show-config 2>/dev/null); then
+  block "cannot read cluster config from DCS (etcd unreachable?)"
+fi
+if echo "$CFG" | grep -q '^standby_cluster:'; then
+  log "OK: $ME belongs to a standby cluster; writers in the other DC are expected"
+  exit 0
+fi
+
+# 4. Primary cluster: any writer in another DC blocks this node.
+WRITERS=""
+for n in $OTHERS; do
+  code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://$n:$API_PORT/primary")
+  [ "$code" = "200" ] && WRITERS="$WRITERS $n"
+done
+
+if [ -n "$WRITERS" ]; then
+  block "$ME is in the primary cluster config but writer(s) found in other DC:$WRITERS"
+fi
+
+log "OK: no writer in other DC ($OTHERS); $ME may start"
+exit 0

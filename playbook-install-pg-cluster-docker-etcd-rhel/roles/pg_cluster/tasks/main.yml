@@ -72,6 +72,13 @@
       tags: etcd
   tags: etcd
 
+- name: Multi-DC start guard
+  include_tasks:
+    file: custom/multidc_guard.yml
+    apply:
+      tags: multidc_guard
+  tags: multidc_guard
+
 - name: Install and configure Patroni
   include_tasks:
     file: custom/patroni.yml

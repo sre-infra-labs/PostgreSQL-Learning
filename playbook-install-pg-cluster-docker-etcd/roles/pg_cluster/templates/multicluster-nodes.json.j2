@@ -1,0 +1,6 @@
+{
+{% for g in ['primary_cluster', 'standby_cluster'] %}
+  "{{ g }}": [{% for h in groups[g] %}"{{ h }}"{% if not loop.last %}, {% endif %}{% endfor %}]{% if not loop.last %},{% endif %}
+
+{% endfor %}
+}

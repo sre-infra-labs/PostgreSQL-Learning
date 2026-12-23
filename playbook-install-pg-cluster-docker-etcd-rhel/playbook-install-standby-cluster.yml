@@ -32,6 +32,9 @@
       ansible.builtin.debug:
         msg: "PostgreSQL 18 standby cluster installation completed!"
 
+# The start guard (roles/pg_cluster custom/multidc_guard.yml) is part of this role, so the
+# standby playbook deploys it and the node list too. Run it with --tags multidc_guard to only update those.
+#
 # Usage:
 #   ansible-playbook -i hosts.yml playbook-install-standby-cluster.yml --vault-password-file=vault-pass
 #

@@ -316,6 +316,14 @@ docker start docpg-cls1-pg1 docpg-cls1-pg2 docpg-cls1-pg3
 
 ---
 
+> [!NOTE] **Start guard (current behaviour).** With the multi-DC start guard installed (see `docker-based-postgresql-cluster-ubuntu.md`,
+> section "Multi-DC Start Guard & Automatic Rejoin"), the old primary nodes do **not** elect a leader in this step. Each start is
+> blocked (`status=77`) because pg4 is already a writer, so PostgreSQL does not start and the timeline does not change. This is correct.
+> Check the decisions with `tail /var/log/postgresql/multidc-guard.log` on each node.
+>
+> The rejoin in Steps 7 to 10 is now automated: running `playbook-install-primary-cluster.yml --tags multidc_guard` sets the
+> `standby_cluster` config and restarts the old primary as a standby. Steps 7 to 10 below are the manual fallback.
+
 ### Step 7 — Set old primary cluster into maintenance mode
 
 ```bash

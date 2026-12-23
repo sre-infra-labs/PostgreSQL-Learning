@@ -276,6 +276,83 @@ docker exec docpg-cls1-pg4 psql -h 172.18.0.10 -p 5432 -U postgres -c "SELECT 1;
 
 ---
 
+## Multi-DC Start Guard & Automatic Rejoin
+
+Protects against split brain between the primary cluster (docpg-cls1 in Region A) and the standby cluster (Region B) after a failover.
+Both parts are deployed by `roles/pg_cluster` (`tasks/custom/multidc_guard.yml`), so both `playbook-install-primary-cluster.yml`
+and `playbook-install-standby-cluster.yml` install them. No extra variables are needed.
+
+### What is installed
+
+| Item | Path (on every node) | Purpose |
+|------|----------------------|---------|
+| Guard script | `/usr/local/bin/patroni_multidc_guard.sh` | Decides whether Patroni may start |
+| systemd drop-in | `/etc/systemd/system/patroni.service.d/multidc-guard.conf` | Runs the guard as `ExecStartPre` of `patroni.service` |
+| Node list | `{{ postgresql_data_dir }}/multicluster-nodes.json` | Nodes of each DC group (`primary_cluster`, `standby_cluster`), rendered from `hosts.yml` |
+| Guard log | `/var/log/postgresql/multidc-guard.log` | One line per decision (`OK:` or `BLOCK:`) |
+
+The node list is written only after the data directory is initialised (`PG_VERSION` exists), so a first bootstrap is not affected.
+
+### Start decision (runs before PostgreSQL starts)
+
+1. Node list missing: warn and allow the start (first bootstrap).
+2. This node is not listed in the node list: block.
+3. DCS config cannot be read (etcd unreachable): block (fail closed).
+4. DCS config has a `standby_cluster` section: allow (this DC is a standby).
+5. Otherwise (primary config): if any node of the other DC group answers `200` on `/primary`, block. Otherwise allow.
+
+A blocked start exits with status `77`. PostgreSQL is never started, so the timeline cannot change.
+
+### Automatic rejoin (primary_cluster nodes, on every playbook run)
+
+When a node of `primary_cluster` finds a writer in `standby_cluster` and its own DCS still has no `standby_cluster` section, it rejoins as a standby:
+
+1. Sets `slots.standby_cluster_slot.type=physical` on the new primary's DCS.
+2. Stops Patroni on this node.
+3. Sets `standby_cluster` in this DC's DCS, pointing at the new primary.
+4. The role starts Patroni again. The guard now allows the start, and the DC follows the new primary (`pg_rewind` if needed).
+
+No `reinit` and no maintenance mode are needed. The manual steps in `DR_FAILOVER_GUIDE__REAL_DISASTER.md` (Steps 7 to 10) are the fallback.
+
+### Checking the guard
+
+```bash
+# Guard decisions, per node (inside the container)
+docker exec docpg-cls1-pg1 tail -20 /var/log/postgresql/multidc-guard.log
+
+# systemd view: a blocked start shows "status=77" and an automatic retry every ~5s
+docker exec docpg-cls1-pg2 journalctl -u patroni --no-pager -n 20
+docker exec docpg-cls1-pg2 systemctl status patroni --no-pager
+
+# Node list and drop-in actually on the node
+docker exec docpg-cls1-pg2 cat /var/lib/postgresql/14/main/multicluster-nodes.json
+docker exec docpg-cls1-pg2 cat /etc/systemd/system/patroni.service.d/multidc-guard.conf
+
+# Run the guard by hand (decision only; prints BLOCK/OK and sets exit code)
+docker exec docpg-cls1-pg2 /usr/local/bin/patroni_multidc_guard.sh; echo "rc=$?"
+```
+
+> [!NOTE] While a node is blocked, systemd retries `patroni.service` about every 5 seconds. This is expected: each retry is
+> stopped by the guard before PostgreSQL starts, and the guard log gets one `BLOCK:` line per retry. The retries stop when the
+> node is rejoined (see above).
+
+### Deploy or refresh the guard
+
+```bash
+ansible-playbook -i hosts.yml playbook-install-standby-cluster.yml --vault-password-file=vault-pass --tags multidc_guard
+ansible-playbook -i hosts.yml playbook-install-primary-cluster.yml --vault-password-file=vault-pass --tags multidc_guard
+```
+
+> [!WARNING] The drop-in applies on the next Patroni start. Running the tag only writes files and reloads systemd; it does not restart Patroni.
+> A running primary-group node whose other DC has a writer is demoted by this run.
+
+### Limitation
+
+If the two DCs cannot see each other, each side can still believe the other is down, and both may start as writers. The guard
+cannot detect that case. A third etcd member as a witness is required to cover it.
+
+---
+
 ## Component Stack
 
 | Component      | Version   | Role                                        |
