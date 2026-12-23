@@ -1296,7 +1296,7 @@ scrape_configs:
 
 - **Passwords**: must NOT contain `$` (PostgreSQL dollar-quote delimiter breaks Patroni post-bootstrap SQL).
 
-- **pgBackRest stanza**: `docpg-cls2` for both DCs, in the shared repo path `/pgbackrest/docpg-cls2` (S3). The stanza is created once on `docpg-cls2-pg1` (primary); the standby leader `docpg-cls2-pg4` runs `check` and creates the stanza only if the check fails.
+- **pgBackRest stanza**: `docpg-cls2` for both DCs, in the shared repo path `/pgbackrest/docpg-cls2` (S3). The stanza is created once on `docpg-cls2-pg1` (primary); the standby leader `docpg-cls2-pg4` only verifies that the stanza exists in the repo (`pgbackrest info`). It never creates the stanza, because a standby cannot run `stanza-create` or `check` while it is in recovery.
   `pg-backups` Docker named volume mounted at `/var/lib/pgbackrest` (POSIX) or the S3 bucket (`repo1-path` is `/pgbackrest/<stanza>`, plus `/<patroni_cluster_name>` when the names differ).
 
 ---

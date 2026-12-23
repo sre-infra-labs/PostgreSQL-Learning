@@ -57,7 +57,7 @@ Host (macOS)
 │   └─ Region B (Standby Cluster — docpg-cls1) [Optional for DR]
 │      └── docpg-cls1-pg4  (172.18.0.14) — Standby (single-node, streams from Region A leader)
 │
-└── Docker Named Volume: pg-backups  (shared pgBackRest POSIX repo)
+└── Docker Named Volume: pg-backups  (POSIX repo, only when repo1-type=posix)
 ```
 
 ### Replication Topology — Primary Cluster (Region A)
@@ -231,6 +231,31 @@ ansible-playbook -i hosts.yml playbook-install-primary-cluster.yml --vault-passw
 # Verify cluster status
 docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml list
 docker exec docpg-cls1-pg1 sudo -u postgres psql -c "select version();"
+
+# Add public key to authorized keys for ssh
+for c in docpg-cls1-pg{1..3}; do
+  docker exec -i "$c" sh -c 'mkdir -p /home/ansible/.ssh && cat >> /home/ansible/.ssh/authorized_keys && chown -R ansible:ansible /home/ansible/.ssh && chmod 700 /home/ansible/.ssh && chmod 600 /home/ansible/.ssh/authorized_keys' < ~/.ssh/id_ed25519.pub
+done
+
+# Add hosts entries
+sudo nano /etc/hosts
+  # Docker containers: Ubuntu
+  172.18.0.10 docpg-cls1-writer
+  172.18.0.11 docpg-cls1-pg1
+  172.18.0.12 docpg-cls1-pg2
+  172.18.0.13 docpg-cls1-pg3
+  172.18.0.14 docpg-cls1-pg4
+  172.18.0.15 docpg-cls1-pg5
+  172.18.0.16 docpg-cls1-pg6
+
+# Validate ssh & pg connectivity
+ssh ansible@docpg-cls1-pg1 'whoami'
+psql -h docpg-cls1-pg1 -U postgres
+
+# give read access for patroni.yml to others
+for c in docpg-cls1-pg{1..6}; do
+  docker exec -i "$c" sh -c 'sudo chmod o+x /etc/patroni && sudo chmod o+r /etc/patroni/patroni.yml'
+done
 ```
 
 ## Standby Cluster Setup
@@ -247,11 +272,12 @@ ansible -i hosts.yml primary_cluster --list-hosts
 ansible -i hosts.yml standby_cluster --list-hosts
 
 # Phase 1: Create Docker containers and network. Place logs in run_logs for analysis
-ansible-playbook -i hosts.yml playbook-setup-standby-cluster-containers.yml 2>&1 | tee logs/playbook-setup-standby-cluster-containers.yml.log
+ANSIBLE_LOG_PATH="logs/playbook-setup-standby-cluster-containers-ubuntu---$(date '+%Y-%m-%d__%H_%M_%S').log" \
+ansible-playbook -i hosts.yml playbook-setup-standby-cluster-containers.yml
 
 # Phase 2: Setup Standby Patroni/PostgreSQL Cluster with one or more nodes
-ansible-playbook -i hosts.yml playbook-install-standby-cluster.yml --vault-password-file=vault-pass \
-  -e reinit_cluster=true 2>&1 | tee logs/playbook-install-standby-cluster.yml.log
+ANSIBLE_LOG_PATH="logs/playbook-install-standby-cluster-ubuntu---$(date '+%Y-%m-%d__%H_%M_%S').log" \
+ansible-playbook -i hosts.yml playbook-install-standby-cluster.yml --vault-password-file=vault-pass -e reinit_cluster=true
 
 # Phase 3: Verify Standby Cluster is Streaming
 docker exec docpg-cls1-pg4 patronictl -c /etc/patroni/patroni.yml list
@@ -355,17 +381,17 @@ cannot detect that case. A third etcd member as a witness is required to cover i
 
 ## Component Stack
 
-| Component      | Version   | Role                                        |
-| -------------- | --------- | ------------------------------------------- |
-| PostgreSQL     | 18 (PGDG) | Database engine                             |
-| Patroni        | 4.0.6     | HADR orchestration (automatic failover)     |
-| etcd           | 3.5.17    | DCS — distributed configuration store       |
-| pgBackRest     | latest    | Backup & restore (POSIX shared volume)      |
-| pgBouncer      | latest    | Connection pooler per node                  |
-| HAProxy        | 2.8.x     | TCP proxy with Patroni API health checks    |
-| Keepalived     | 2.2.x     | VRRP VIP management (unicast, no multicast) |
-| pg_exporter    | 0.17.1    | Prometheus metrics                          |
-| pg_wait_tracer | main      | Wait event tracing (compiled from source)   |
+| Component      | Version   | Role                                           |
+| -------------- | --------- | ---------------------------------------------- |
+| PostgreSQL     | 18 (PGDG) | Database engine                                |
+| Patroni        | 4.0.6     | HADR orchestration (automatic failover)        |
+| etcd           | 3.5.17    | DCS — distributed configuration store          |
+| pgBackRest     | latest    | Backup & restore (S3 on floci; POSIX fallback) |
+| pgBouncer      | latest    | Connection pooler per node                     |
+| HAProxy        | 2.8.x     | TCP proxy with Patroni API health checks       |
+| Keepalived     | 2.2.x     | VRRP VIP management (unicast, no multicast)    |
+| pg_exporter    | 0.17.1    | Prometheus metrics                             |
+| pg_wait_tracer | main      | Wait event tracing (compiled from source)      |
 
 ---
 
@@ -1396,7 +1422,7 @@ scrape_configs:
 
 - **Passwords**: must NOT contain `$` (PostgreSQL dollar-quote delimiter breaks Patroni post-bootstrap SQL).
 
-- **pgBackRest stanza**: `docpg-cls1` for both DCs, in the shared repo path `/pgbackrest/docpg-cls1` (S3). The stanza is created once on the primary leader; the standby leader runs `check` and creates the stanza only if the check fails. POSIX mode (`/var/lib/pgbackrest` on the `pg-backups` volume) has no per-cluster subdirectory either way.
+- **pgBackRest stanza**: `docpg-cls1` for both DCs, in the shared repo path `/pgbackrest/docpg-cls1` (S3). The stanza is created once on the primary leader; the standby leader only verifies that the stanza exists in the repo (`pgbackrest info`). It never creates the stanza, because a standby cannot run `stanza-create` or `check` while it is in recovery. POSIX mode (`/var/lib/pgbackrest` on the `pg-backups` volume) has no per-cluster subdirectory either way.
 
 ---
 

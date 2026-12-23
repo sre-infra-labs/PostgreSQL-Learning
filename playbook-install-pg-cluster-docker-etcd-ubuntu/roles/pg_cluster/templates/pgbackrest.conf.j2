@@ -10,10 +10,10 @@ repo1-s3-uri-style={{ pgbackrest_s3_uri_style | default('path') }}
 repo1-s3-key={{ pgbackrest_s3_key }}
 repo1-s3-key-secret={{ pgbackrest_s3_key_secret }}
 repo1-storage-verify-tls={{ pgbackrest_s3_verify_tls | default('n') }}
-repo1-path={{ pgbackrest_s3_path | default('/pgbackrest') }}/{{ pgbackrest_stanza_name }}{% if patroni_cluster_name != pgbackrest_stanza_name %}/{{ patroni_cluster_name }}{% endif %}
+repo1-path={{ pgbackrest_s3_path | default('/pgbackrest') }}/{{ pgbackrest_stanza_name }}{% if patroni_cluster_name != pgbackrest_stanza_name %}/{{ patroni_cluster_name }}{% endif +%}
 {% else %}
 repo1-path={{ pgbackrest_repo1_path | default('/var/lib/pgbackrest') }}
-{% endif %}
+{% endif +%}
 repo1-retention-full={{ pgbackrest_repo1_retention_full | default(7) }}
 repo1-retention-archive-type=full
 
