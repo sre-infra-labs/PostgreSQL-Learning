@@ -86,30 +86,19 @@
   delay: 5
   timeout: 30
 
-# Standby cluster: validate the existing stanza first; create it only if check fails.
-- name: Check pgBackRest stanza on standby leader
+# Standby cluster: never create the stanza here. A standby cannot run `check` on its own
+# (pgBackRest needs a reachable primary for that), so verify the standby can read the
+# stanza repository with `info`, which does not need a primary.
+- name: Verify pgBackRest repository from standby leader
   ansible.builtin.command:
-    cmd: pgbackrest --stanza={{ pgbackrest_stanza_name }} --log-level-console=info check
+    cmd: pgbackrest --stanza={{ pgbackrest_stanza_name }} --log-level-console=info info
   become_user: postgres
-  register: standby_stanza_check
-  failed_when: false
+  register: standby_stanza_info
+  failed_when: standby_stanza_info.rc != 0
   changed_when: false
   when: inventory_hostname in groups['standby_cluster_leader']
 
-- name: Show standby stanza check result
+- name: Show standby repository info result
   ansible.builtin.debug:
-    msg: "pgbackrest check on {{ inventory_hostname }}: rc={{ standby_stanza_check.rc }} {{ standby_stanza_check.stdout_lines | default([]) | last | default('') }}"
+    msg: "pgbackrest info on {{ inventory_hostname }}: {{ standby_stanza_info.stdout_lines | default([]) | last | default('') }}"
   when: inventory_hostname in groups['standby_cluster_leader']
-
-- name: Create pgBackRest stanza on standby leader (only because check failed)
-  ansible.builtin.command:
-    cmd: pgbackrest --stanza={{ pgbackrest_stanza_name }} --log-level-console=info stanza-create
-  become_user: postgres
-  register: standby_stanza_create
-  retries: 2
-  delay: 5
-  timeout: 60
-  failed_when: standby_stanza_create.rc != 0
-  when:
-    - inventory_hostname in groups['standby_cluster_leader']
-    - standby_stanza_check.rc != 0

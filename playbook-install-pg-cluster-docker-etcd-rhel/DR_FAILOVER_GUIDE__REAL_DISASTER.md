@@ -130,8 +130,8 @@ CREATE TABLE IF NOT EXISTS public.repl_test
 );
 
 INSERT INTO public.repl_test (action)
-VALUES ('Initial state: pg2 is primary with TL 2'),
-      ('Initial state: pg4 is standby with TL 2');
+VALUES ('Initial state: pg2 is primary with TL 3'),
+      ('Initial state: pg4 is standby with TL 3');
 
 INSERT INTO public.repl_test (action) VALUES ('Initial state: pg1 is primary with TL - 4');
 
@@ -215,7 +215,7 @@ COMMAND_OUTPUT
 ```bash
 psql -h localhost -U postgres -d dba << 'EOF'
 INSERT INTO public.repl_test (action)
-VALUES ('During DR situation: Failover. pg4 is promoted to primary');
+VALUES ('During DR situation: Failover. pg4 is promoted to primary with tl 4');
 
 INSERT INTO public.repl_test (action)
 VALUES ('During DR situation: Failover. This is written from DR site');
@@ -276,6 +276,12 @@ docker exec docpg-cls2-pg1 patronictl -c /etc/patroni/patroni.yml list
     +----------------+-------------+--------------+-----------+----+-----------+------------------+
     Maintenance mode: on
 COMMAND_OUTPUT
+
+# Stop patroni on all old primary cluster nodes
+for n in {1..3}; do
+  echo "== docpg-cls2-pg$n =="
+  docker exec docpg-cls2-pg$n sh -c 'systemctl stop patroni'
+done
 ```
 
 ---
@@ -288,8 +294,15 @@ Patroni propagates this to all members automatically.
 The old primary cluster will connect to the new primary (pg4) and stream using the **`standby_cluster_slot`** (which we permanently provisioned in pg4's DCS back in Step 6).
 
 ```bash
-# Update old primary cluster config on active leader to make it standby_cluster
-docker exec docpg-cls2-pg2 \
+# run pg_rewind for all nodes on old primary cluster nodes
+for n in {1..3}; do
+  echo "== docpg-cls2-pg$n =="
+  docker exec docpg-cls2-pg$n sh -c \
+    'sudo -u postgres /usr/pgsql-16/bin/pg_rewind --target-pgdata=/var/lib/pgsql/16/data --source-server="host=docpg-cls2-pg4 port=5432 user=postgres dbname=postgres" --restore-target-wal'
+done
+
+# Update old primary cluster config on "active leader" to make it standby_cluster
+docker exec docpg-cls2-pg1 \
   patronictl -c /etc/patroni/patroni.yml \
   edit-config docpg-cls2 --force \
   --set "standby_cluster.host=docpg-cls2-pg4" \
@@ -319,21 +332,32 @@ docker exec docpg-cls2-pg2 \
 COMMAND_OUTPUT
 
 # Verify maintenance mode
-docker exec docpg-cls2-pg2 patronictl -c /etc/patroni/patroni.yml list
+docker exec docpg-cls2-pg1 patronictl -c /etc/patroni/patroni.yml list
 
     :<<COMMAND_OUTPUT
-    + Cluster: docpg-cls2 (7722386313041631699) +-----------+----+-----------+------------------+
-    | Member         | Host        | Role           | State     | TL | Lag in MB | Tags             |
-    +----------------+-------------+----------------+-----------+----+-----------+------------------+
-    | docpg-cls2-pg1 | 172.18.0.21 | Replica        | streaming |  3 |         0 |                  |
-    +----------------+-------------+----------------+-----------+----+-----------+------------------+
-    | docpg-cls2-pg2 | 172.18.0.22 | Standby Leader | running   |  3 |           |                  |
-    +----------------+-------------+----------------+-----------+----+-----------+------------------+
-    | docpg-cls2-pg3 | 172.18.0.23 | Replica        | streaming |  3 |         0 | nofailover: true |
-    |                |             |                |           |    |           | nosync: true     |
-    +----------------+-------------+----------------+-----------+----+-----------+------------------+
+    + Cluster: docpg-cls2 (7722433968997956952) ----+---------+----+-----------+
+    | Member         | Host        | Role           | State   | TL | Lag in MB |
+    +----------------+-------------+----------------+---------+----+-----------+
+    | docpg-cls2-pg1 | 172.18.0.21 | Standby Leader | running |  5 |           |
+    +----------------+-------------+----------------+---------+----+-----------+
     Maintenance mode: on
 COMMAND_OUTPUT
+
+# start patroni on other nodes of old primary cluster
+for n in {2,3}; do
+  echo "== docpg-cls2-pg$n =="
+  docker exec docpg-cls2-pg$n sh -c 'systemctl start patroni'
+done
+
+
+# resume old primary cluster, that is, remove maintenance mode.
+patronictl -c /etc/patroni/patroni.yml resume --wait docpg-cls2
+
+    :<<COMMAND_OUTPUT
+    'resume' request sent, waiting until it is recognized by all nodes
+    Success: cluster management is resumed
+COMMAND_OUTPUT
+
 
 # Check repl_test data on old primary leader.
 psql -d dba -c "select * from repl_test;"
@@ -412,11 +436,7 @@ for n in {1..3}; do
     'PGDATA="/var/lib/pgsql/16/data"; PGBIN="/usr/pgsql-16/bin"; "$PGBIN/pg_ctl" -D "$PGDATA" stop -m fast -w'
 done
 
-# connect to container and stop patroni
-for n in {1..3}; do
-  echo "== docpg-cls2-pg$n =="
-  docker exec docpg-cls2-pg$n sh -c 'systemctl stop patroni'
-done
+
 
 # this should show all patroni members in stopped state
 docker exec -u postgres docpg-cls2-pg2 sh -c "patronictl -c /etc/patroni/patroni.yml list"
