@@ -49,12 +49,12 @@ Host (macOS)
 │   ├── 172.18.0.9  ← Keepalived Replica VIP  (floats to the sync standby; /synchronous endpoint)
 │   ├── 172.18.0.10 ← Keepalived Primary VIP  (floats to the Patroni leader)
 │   │
-│   ├─ Region A (Primary Cluster — docpg-cls1)
+│   ├─ Region A (Primary Cluster — docpg-cls1-dc1)
 │   │  ├── docpg-cls1-pg1  (172.18.0.11) — Leader or Sync Standby  (designed: Leader)
 │   │  ├── docpg-cls1-pg2  (172.18.0.12) — Leader or Sync Standby  (designed: Sync Standby)
 │   │  └── docpg-cls1-pg3  (172.18.0.13) — Replica                 (nosync: true — never elected Sync Standby or Leader)
 │   │
-│   └─ Region B (Standby Cluster — docpg-cls1) [Optional for DR]
+│   └─ Region B (Standby Cluster — docpg-cls1-dc2) [Optional for DR]
 │      └── docpg-cls1-pg4  (172.18.0.14) — Standby (single-node, streams from Region A leader)
 │
 └── Docker Named Volume: pg-backups  (shared pgBackRest POSIX repo)
@@ -86,10 +86,10 @@ For Disaster Recovery (DR), deploy a single-node standby cluster **docpg-cls1-pg
 from the primary cluster's leader:
 
 ```
-Region A (Primary) — docpg-cls1                    Region B (Standby) — docpg-cls1
+Region A (Primary) — docpg-cls1-dc1                    Region B (Standby) — docpg-cls1-dc2
 ├─ docpg-cls1-pg1 (172.18.0.11) Leader             └─ docpg-cls1-pg4 (172.18.0.14) Standby
 ├─ docpg-cls1-pg2 (172.18.0.12) Sync Standby          (streams from pg1/pg2 via standby_cluster_slot)
-└─ docpg-cls1-pg3 (172.18.0.13) Replica               (same cluster name = promotable)
+└─ docpg-cls1-pg3 (172.18.0.13) Replica               (Region A cluster: docpg-cls1-dc1)
 
 All on same Docker network: lab-network (172.18.0.0/16)
 ```
@@ -98,7 +98,7 @@ All on same Docker network: lab-network (172.18.0.0/16)
 - docpg-cls1-pg4 is **single-node** (no local etcd consensus, minimal resources)
 - docpg-cls1-pg4 is **read-only** (no writes until promoted in DR)
 - docpg-cls1-pg4 streams from primary cluster leader via `standby_cluster` configuration
-- **Same cluster name** (`docpg-cls1`) enables seamless promotion during DR
+- **Different cluster names** (`docpg-cls1-dc1` for Region A, `docpg-cls1-dc2` for Region B). Each has its own Patroni scope in etcd and the same pgBackRest stanza (`docpg-cls1`), with its own repo path (`/pgbackrest/docpg-cls1/<patroni_cluster_name>` in S3). Promotion during DR is done by removing `standby_cluster` from the Region B config (see the DR guides).
 
 **When to Deploy Standby:**
 - Multi-region HA/DR environment
@@ -490,7 +490,7 @@ docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml list
 docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml topology
 
 # Cluster event history (switchovers, failovers, timeline changes)
-docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml history docpg-cls1
+docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml history docpg-cls1-dc1
 
 # Replication lag check
 docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml list | grep -E "Lag|Member"
@@ -522,15 +522,15 @@ docker exec docpg-cls1-pg3 curl -s -o /dev/null -w "%{http_code}" http://127.0.0
 # --leader    = current primary to step down   (check with: patronictl list)
 # --candidate = replica to promote; either docpg-cls1-pg1 or docpg-cls1-pg2 can be leader
 # Example (replace <current-leader> and <candidate> with actual node names):
-docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml switchover docpg-cls1 \
+docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml switchover docpg-cls1-dc1 \
   --leader <current-leader> --candidate <candidate> --force
 
 # Trigger a manual failover (promotes a replica to leader)
-docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml failover docpg-cls1 --force
+docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml failover docpg-cls1-dc1 --force
 
 # Failover to a specific node
 # NOTE: Patroni 4.x uses --leader instead of the deprecated --master flag
-docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml failover docpg-cls1 \
+docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml failover docpg-cls1-dc1 \
   --leader docpg-cls1-pg2 --candidate docpg-cls1-pg1 --force
 
 # Pause/resume Patroni automatic failover
@@ -538,10 +538,10 @@ docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml pause
 docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml resume
 
 # Reload Patroni config after editing patroni.yml
-docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml reload docpg-cls1
+docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml reload docpg-cls1-dc1
 
 # Reinitialize a lagging/diverged replica
-docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml reinit docpg-cls1 docpg-cls1-pg1 --force
+docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml reinit docpg-cls1-dc1 docpg-cls1-pg1 --force
 ```
 
 ---
@@ -762,7 +762,7 @@ docker exec docpg-cls1-pg1 etcdctl \
 
 # Read Patroni DCS key
 docker exec docpg-cls1-pg1 etcdctl --endpoints=http://172.18.0.11:2379 \
-  get /service/docpg-cls1/leader
+  get /service/docpg-cls1-dc1/leader
 
 # etcd service status
 for n in docpg-cls1-pg1 docpg-cls1-pg2 docpg-cls1-pg3; do
@@ -1036,7 +1036,7 @@ docker exec docpg-cls1-pg2 etcdctl --endpoints=http://172.18.0.12:2379 endpoint 
 docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml list
 
 # Reinitialize lagging replica from scratch
-docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml reinit docpg-cls1 docpg-cls1-pg3 --force
+docker exec docpg-cls1-pg2 patronictl -c /etc/patroni/patroni.yml reinit docpg-cls1-dc1 docpg-cls1-pg3 --force
 ```
 
 ### pgBackRest stanza system-id mismatch
@@ -1169,10 +1169,10 @@ docker exec docpg-cls1-pg1 psql -U postgres postgres \
 docker exec <sync-standby-node> systemctl status patroni
 
 # If the sync standby is down and you need writes to continue immediately — temporarily switch to async:
-docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml edit-config docpg-cls1 \
+docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml edit-config docpg-cls1-dc1 \
   --force -p synchronous_mode=false
 # Restore sync mode once the sync standby is back and caught up:
-docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml edit-config docpg-cls1 \
+docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml edit-config docpg-cls1-dc1 \
   --force -p synchronous_mode=true
 ```
 
@@ -1267,7 +1267,7 @@ scrape_configs:
           - '172.18.0.12:9187'   # docpg-cls1-pg2
           - '172.18.0.13:9187'   # docpg-cls1-pg3
         labels:
-          cluster: docpg-cls1
+          cluster: docpg-cls1-dc1
           env: docker-local
 
 # Reload Prometheus after editing
@@ -1319,8 +1319,7 @@ scrape_configs:
 
 - **Passwords**: must NOT contain `$` (PostgreSQL dollar-quote delimiter breaks Patroni post-bootstrap SQL).
 
-- **pgBackRest stanza**: created once on the leader. All nodes share the same POSIX repo via the
-  `pg-backups` Docker named volume mounted at `/var/lib/pgbackrest`.
+- **pgBackRest stanza**: `docpg-cls1` is shared by both clusters. In S3 mode each cluster writes to its own repo path, `/pgbackrest/docpg-cls1/<patroni_cluster_name>` (`docpg-cls1-dc1` for primary, `docpg-cls1-dc2` for standby). The stanza is created once on each cluster's leader. POSIX mode (`/var/lib/pgbackrest` on the `pg-backups` volume) does not add the per-cluster subdirectory, so both clusters would share one stanza there.
 
 ---
 
@@ -1336,7 +1335,7 @@ unset PGPASSWORD
 ```
 ajaydwivedi@Ajays-MacBook-Pro PostgreSQL-Learning % docker exec -it docpg-cls1-pg2 bash
 root@docpg-cls1-pg2:/# patronictl -c /etc/patroni/patroni.yml list
-+ Cluster: docpg-cls1 (7634451494908218688) ----+-----------+
++ Cluster: docpg-cls1-dc1 (7634451494908218688) ----+-----------+
 | Member             | Host        | Role    | State     | TL | Lag in MB |
 +--------------------+-------------+---------+-----------+----+-----------+
 | docpg-cls1-pg1     | 172.18.0.11 | Replica | streaming |  2 |         0 |

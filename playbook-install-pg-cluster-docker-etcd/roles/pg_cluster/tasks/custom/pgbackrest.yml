@@ -11,7 +11,26 @@
     - { path: /etc/pgbackrest,             mode: '0740' }
     - { path: /etc/pgbackrest/conf.d,      mode: '0740' }
     - { path: /var/spool/pgbackrest,       mode: '0740' }
-    - { path: "{{ pgbackrest_repo1_path }}", mode: '0750' }
+
+# Local posix repo directory — not needed when the repo lives in S3
+- name: Create local pgBackRest posix repo directory
+  ansible.builtin.file:
+    path: "{{ pgbackrest_repo1_path }}"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: '0750'
+  when: pgbackrest_repo1_type | default('posix') == 'posix'
+
+# Fail early (before any pgbackrest command runs) if S3 is selected without credentials
+- name: Verify S3 repo settings are present
+  ansible.builtin.assert:
+    that:
+      - pgbackrest_s3_key | length > 0
+      - pgbackrest_s3_key_secret | length > 0
+      - pgbackrest_s3_bucket | length > 0
+    fail_msg: "pgBackRest S3 repo selected but PGBACKREST_S3_ACCESS_KEY / PGBACKREST_S3_SECRET_KEY / pgbackrest_s3_bucket are not set"
+  when: pgbackrest_repo1_type | default('posix') == 's3'
 
 - name: Generate /etc/pgbackrest/pgbackrest.conf from template
   ansible.builtin.template:

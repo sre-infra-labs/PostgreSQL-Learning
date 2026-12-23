@@ -1,7 +1,7 @@
 ---
 # Standby Cluster Playbook
 # Installs pg4 as a single-node standby cluster in Region B
-# Same cluster name as primary (pg-docker-cls2) to enable failover/failback
+# Standby uses its own cluster name and pgBackRest stanza (docpg-cls2-dc2), separate from primary (docpg-cls2-dc1)
 # pg4 streams from primary cluster leader (pg1 or pg2) via standby_cluster configuration
 
 - name: Install PostgreSQL 18 Standby Cluster in Docker container (pg4)

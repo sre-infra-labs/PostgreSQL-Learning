@@ -75,3 +75,16 @@ keepalived_check_interval: 2
 keepalived_check_rise: 2
 keepalived_check_fall: 3
 keepalived_weight: 100
+
+# pgBackRest repo — S3 (floci running on the Ryzen9 host). Set to 'posix' to use the shared pg-backups volume.
+# Keys live in the encrypted sensitive-values vault file as PGBACKREST_S3_ACCESS_KEY / PGBACKREST_S3_SECRET_KEY.
+# (bucket must exist: aws s3 mb s3://backups--ajaydwivedi)
+pgbackrest_repo1_type: "s3"
+pgbackrest_s3_bucket: "backups--ajaydwivedi"
+pgbackrest_s3_endpoint: "http://172.18.0.1:4566"   # plain HTTP; pgBackRest needs the http:// prefix
+pgbackrest_s3_region: "ap-south-1"
+pgbackrest_s3_uri_style: "path"
+pgbackrest_s3_verify_tls: "n"
+pgbackrest_s3_path: "/pgbackrest"                  # prefix inside the bucket; the template appends /<stanza_name>/<patroni_cluster_name>
+pgbackrest_s3_key: "{{ PGBACKREST_S3_ACCESS_KEY | default('') }}"          # from sensitive-values (vault)
+pgbackrest_s3_key_secret: "{{ PGBACKREST_S3_SECRET_KEY | default('') }}"   # from sensitive-values (vault)
