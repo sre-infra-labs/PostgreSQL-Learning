@@ -107,8 +107,8 @@ ansible-playbook site.yml --vault-password-file=vault-pass
 
 Access services via `docker exec <container_name>`:
 
-| Service | Port | Notes |
-|---------|------|-------|
+| Service    | Port | Notes         |
+| ---------- | ---- | ------------- |
 | PostgreSQL | 5432 | Main database |
 
 ## Connect from Mac Host

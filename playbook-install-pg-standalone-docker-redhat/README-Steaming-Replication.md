@@ -6,13 +6,13 @@ All pgBackRest steps (repo mount, repo path, stanza, config file, archive and re
 
 ## Placeholders
 
-| Placeholder | Meaning | Example |
-| ----------- | ------- | ------- |
-| `<primary-host>` | Host name of the primary container. It is also the pgBackRest stanza name. | `centos-pg1` |
-| `<standby-host>` | Host name of the standby container | `centos-pg2` |
-| `<replicator-password>` | Password of the replication role | (choose one, keep it out of git) |
-| `<standby-ip-range>` | Subnet the standby connects from | `172.18.0.0/16` (lab-network) |
-| `<primary-data-dir>` | Data directory on both nodes | `/var/lib/pgsql/16/data` |
+| Placeholder             | Meaning                                                                    | Example                          |
+| ----------------------- | -------------------------------------------------------------------------- | -------------------------------- |
+| `<primary-host>`        | Host name of the primary container. It is also the pgBackRest stanza name. | `centos-pg1`                     |
+| `<standby-host>`        | Host name of the standby container                                         | `centos-pg2`                     |
+| `<replicator-password>` | Password of the replication role                                           | (choose one, keep it out of git) |
+| `<standby-ip-range>`    | Subnet the standby connects from                                           | `172.18.0.0/16` (lab-network)    |
+| `<primary-data-dir>`    | Data directory on both nodes                                               | `/var/lib/pgsql/16/data`         |
 
 Where to run each block:
 

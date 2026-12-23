@@ -6,12 +6,12 @@ shutdown of their respective applications.
 
 ## Topology Reference
 
-| Cluster | Members | Role | Container IP | VIP |
-|---------|---------|------|-------------|-----|
-| **Primary** (before switchover) | podpg-cls1-pg1 | Leader | 172.18.0.11 | 172.18.0.10 (write) |
-| | podpg-cls1-pg2 | Sync Replica | 172.18.0.12 | 172.18.0.9 (read) |
-| | podpg-cls1-pg3 | Async Replica | 172.18.0.13 | — |
-| **Standby** (before switchover) | podpg-cls1-pg4 | Standby Leader | 172.18.0.14 | — |
+| Cluster                         | Members        | Role           | Container IP | VIP                 |
+| ------------------------------- | -------------- | -------------- | ------------ | ------------------- |
+| **Primary** (before switchover) | podpg-cls1-pg1 | Leader         | 172.18.0.11  | 172.18.0.10 (write) |
+|                                 | podpg-cls1-pg2 | Sync Replica   | 172.18.0.12  | 172.18.0.9 (read)   |
+|                                 | podpg-cls1-pg3 | Async Replica  | 172.18.0.13  | —                   |
+| **Standby** (before switchover) | podpg-cls1-pg4 | Standby Leader | 172.18.0.14  | —                   |
 
 The physical replication slot **`standby_cluster_slot`** on the primary cluster leader is provisioned
 and maintained automatically by Patroni (configured in `hosts.yml` via

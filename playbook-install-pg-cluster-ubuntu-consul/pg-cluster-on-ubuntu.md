@@ -116,21 +116,21 @@ All standbys (prod0, prod2, dr0, dr1, dr2)
 
 The database engine. Each node runs PostgreSQL 17 managed entirely by Patroni (not by the system `postgresql` service).
 
-| Parameter | Value |
-|-----------|-------|
-| Version | 17 |
-| Data directory | `/var/lib/postgresql/17/main` |
-| Config directory | `/var/lib/postgresql/17/main` |
-| Log directory | `/var/log/postgresql` |
-| Port | `5432` |
-| `max_connections` | `200` |
-| `shared_buffers` | 25% of RAM |
-| `effective_cache_size` | 75% of RAM |
-| `wal_level` | `replica` |
-| `archive_mode` | `on` |
-| `synchronous_commit` | `on` |
-| `max_wal_senders` | `10` |
-| `max_replication_slots` | `10` |
+| Parameter                  | Value                         |
+| -------------------------- | ----------------------------- |
+| Version                    | 17                            |
+| Data directory             | `/var/lib/postgresql/17/main` |
+| Config directory           | `/var/lib/postgresql/17/main` |
+| Log directory              | `/var/log/postgresql`         |
+| Port                       | `5432`                        |
+| `max_connections`          | `200`                         |
+| `shared_buffers`           | 25% of RAM                    |
+| `effective_cache_size`     | 75% of RAM                    |
+| `wal_level`                | `replica`                     |
+| `archive_mode`             | `on`                          |
+| `synchronous_commit`       | `on`                          |
+| `max_wal_senders`          | `10`                          |
+| `max_replication_slots`    | `10`                          |
 | `shared_preload_libraries` | `pg_stat_statements, pg_cron` |
 
 Key extensions installed: `pg_stat_statements`, `pg_cron`, `pg_partman`, `pg_repack`, `pgTAP`, `plpgsql_check`, `pg_qualstats`, `pg_permissions`.
@@ -139,20 +139,20 @@ Key extensions installed: `pg_stat_statements`, `pg_cron`, `pg_partman`, `pg_rep
 
 Patroni is the HA orchestrator. It manages leader election, failover, replica bootstrapping, and PostgreSQL configuration via DCS (Consul).
 
-| Parameter | Value |
-|-----------|-------|
-| Version | `4.0.6` |
-| Config file | `/etc/patroni/patroni.yml` |
-| REST API port | `8008` |
-| Log directory | `/var/log/patroni` |
-| DCS | Consul |
-| TTL | `30s` |
-| Loop wait | `10s` |
-| Retry timeout | `10s` |
-| Max lag on failover | `1 MB` |
-| Watchdog | `automatic` (`/dev/watchdog`) |
-| `use_pg_rewind` | `true` |
-| Synchronous mode | `on` (1 sync standby required) |
+| Parameter           | Value                          |
+| ------------------- | ------------------------------ |
+| Version             | `4.0.6`                        |
+| Config file         | `/etc/patroni/patroni.yml`     |
+| REST API port       | `8008`                         |
+| Log directory       | `/var/log/patroni`             |
+| DCS                 | Consul                         |
+| TTL                 | `30s`                          |
+| Loop wait           | `10s`                          |
+| Retry timeout       | `10s`                          |
+| Max lag on failover | `1 MB`                         |
+| Watchdog            | `automatic` (`/dev/watchdog`)  |
+| `use_pg_rewind`     | `true`                         |
+| Synchronous mode    | `on` (1 sync standby required) |
 
 Replica bootstrap methods (in order):
 1. `pgbackrest` — delta restore from SMB archive
@@ -170,14 +170,14 @@ http://<node>:8008/replica   # 200 only on replicas
 
 Consul is the Distributed Configuration Store (DCS). Patroni uses it for leader election and cluster state.
 
-| Parameter | Value |
-|-----------|-------|
-| Version | `1.21.3` |
-| Server | `pg-consul-rhel` · `192.168.100.41` |
-| Datacenter | `dc1` |
-| Domain | `lab.com` |
-| HTTP UI | `http://pg-consul-rhel:8500/ui/dc1/services` |
-| Patroni key prefix | `/service/` |
+| Parameter          | Value                                        |
+| ------------------ | -------------------------------------------- |
+| Version            | `1.21.3`                                     |
+| Server             | `pg-consul-rhel` · `192.168.100.41`          |
+| Datacenter         | `dc1`                                        |
+| Domain             | `lab.com`                                    |
+| HTTP UI            | `http://pg-consul-rhel:8500/ui/dc1/services` |
+| Patroni key prefix | `/service/`                                  |
 
 Consul stores per-cluster keys under:
 ```
@@ -191,19 +191,19 @@ Consul stores per-cluster keys under:
 
 pgBackRest performs WAL archiving and base backups.
 
-| Parameter | Value |
-|-----------|-------|
-| Version | `2.56.0` |
-| Config file | `/etc/pgbackrest/pgbackrest.conf` |
-| Stanza name | `pg-cls1` |
-| Repo type | `posix` (SMB share) |
-| Repo path | `/stale-storage/share-stalestorage/pgbackrest_backups` |
-| Compression | `zst` level 3 |
-| `process-max` | `4` |
-| `archive-async` | `on` |
-| Spool path | `/var/spool/pgbackrest` |
-| Full backup retention | `7` |
-| Archive retention type | `full` |
+| Parameter              | Value                                                  |
+| ---------------------- | ------------------------------------------------------ |
+| Version                | `2.56.0`                                               |
+| Config file            | `/etc/pgbackrest/pgbackrest.conf`                      |
+| Stanza name            | `pg-cls1`                                              |
+| Repo type              | `posix` (SMB share)                                    |
+| Repo path              | `/stale-storage/share-stalestorage/pgbackrest_backups` |
+| Compression            | `zst` level 3                                          |
+| `process-max`          | `4`                                                    |
+| `archive-async`        | `on`                                                   |
+| Spool path             | `/var/spool/pgbackrest`                                |
+| Full backup retention  | `7`                                                    |
+| Archive retention type | `full`                                                 |
 
 Key commands:
 ```bash
@@ -219,20 +219,20 @@ pgbackrest --stanza=pg-cls1 stanza-create           # initialise stanza (once)
 
 The pgBackRest repository is hosted on the hypervisor (`ryzen9`) via a Samba guest share.
 
-| Parameter | Value |
-|-----------|-------|
-| Hypervisor host | `ryzen9` |
-| DC1 IP | `192.168.100.1` |
-| DC2 IP | `192.168.200.1` |
-| Share name | `share-stalestorage` |
-| Server path | `/stale-storage/share-stalestorage` |
-| Mount point (all nodes) | `/stale-storage/share-stalestorage` |
-| Auth | guest (no credentials) |
-| SMB version | `3.0` |
-| Mount options | `mfsymlinks,guest,uid=<postgres>,gid=<postgres>,file_mode=0640,dir_mode=0750,vers=3.0,_netdev,nofail` |
-| `mfsymlinks` | Required for pgBackRest `latest` symlink |
-| Samba `force create mode` | `0777` |
-| Samba `force directory mode` | `0777` |
+| Parameter                    | Value                                                                                                 |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Hypervisor host              | `ryzen9`                                                                                              |
+| DC1 IP                       | `192.168.100.1`                                                                                       |
+| DC2 IP                       | `192.168.200.1`                                                                                       |
+| Share name                   | `share-stalestorage`                                                                                  |
+| Server path                  | `/stale-storage/share-stalestorage`                                                                   |
+| Mount point (all nodes)      | `/stale-storage/share-stalestorage`                                                                   |
+| Auth                         | guest (no credentials)                                                                                |
+| SMB version                  | `3.0`                                                                                                 |
+| Mount options                | `mfsymlinks,guest,uid=<postgres>,gid=<postgres>,file_mode=0640,dir_mode=0750,vers=3.0,_netdev,nofail` |
+| `mfsymlinks`                 | Required for pgBackRest `latest` symlink                                                              |
+| Samba `force create mode`    | `0777`                                                                                                |
+| Samba `force directory mode` | `0777`                                                                                                |
 
 The share is mounted persistently via `/etc/fstab` on all 6 nodes. Each DC uses its own subnet IP for the server so routing stays local.
 
@@ -240,16 +240,16 @@ The share is mounted persistently via `/etc/fstab` on all 6 nodes. Each DC uses 
 
 ## 3. Cluster Topology
 
-| Node | IP (DC1) | IP (DC2) | Role | Patroni Scope |
-|------|----------|----------|------|---------------|
-| `pg-cls1-prod0` | `192.168.100.42` | — | Sync Standby | `pg-cls1-prod` |
-| `pg-cls1-prod1` | `192.168.100.43` | — | **Leader (Primary)** | `pg-cls1-prod` |
-| `pg-cls1-prod2` | `192.168.100.44` | — | Async Replica | `pg-cls1-prod` |
-| `pg-cls1-dr0` | — | `192.168.200.42` | Standby Replica | `pg-cls1-dr` |
-| `pg-cls1-dr1` | — | `192.168.200.43` | **Standby Leader** | `pg-cls1-dr` |
-| `pg-cls1-dr2` | — | `192.168.200.44` | Standby Replica | `pg-cls1-dr` |
-| `pg-consul-rhel` | `192.168.100.41` | — | Consul Server | — |
-| `ryzen9` | `192.168.100.1` | `192.168.200.1` | Hypervisor / SMB storage | — |
+| Node             | IP (DC1)         | IP (DC2)         | Role                     | Patroni Scope  |
+| ---------------- | ---------------- | ---------------- | ------------------------ | -------------- |
+| `pg-cls1-prod0`  | `192.168.100.42` | —                | Sync Standby             | `pg-cls1-prod` |
+| `pg-cls1-prod1`  | `192.168.100.43` | —                | **Leader (Primary)**     | `pg-cls1-prod` |
+| `pg-cls1-prod2`  | `192.168.100.44` | —                | Async Replica            | `pg-cls1-prod` |
+| `pg-cls1-dr0`    | —                | `192.168.200.42` | Standby Replica          | `pg-cls1-dr`   |
+| `pg-cls1-dr1`    | —                | `192.168.200.43` | **Standby Leader**       | `pg-cls1-dr`   |
+| `pg-cls1-dr2`    | —                | `192.168.200.44` | Standby Replica          | `pg-cls1-dr`   |
+| `pg-consul-rhel` | `192.168.100.41` | —                | Consul Server            | —              |
+| `ryzen9`         | `192.168.100.1`  | `192.168.200.1`  | Hypervisor / SMB storage | —              |
 
 ---
 
@@ -326,13 +326,13 @@ ansible-playbook -i hosts__standby_cluster.yml \
 
 ### Key differences from primary cluster
 
-| Aspect | Primary (DC1) | Standby (DC2) |
-|--------|---------------|---------------|
-| Patroni scope | `pg-cls1-prod` | `pg-cls1-dr` |
-| `standby_cluster` in DCS | not set | `host: pg-cls1-prod1, port: 5432` |
-| PostgreSQL role | read-write | read-only (always in recovery) |
-| WAL source | archive-push to SMB | archive-get from SMB |
-| SMB server IP | `192.168.100.1` | `192.168.200.1` |
+| Aspect                   | Primary (DC1)       | Standby (DC2)                     |
+| ------------------------ | ------------------- | --------------------------------- |
+| Patroni scope            | `pg-cls1-prod`      | `pg-cls1-dr`                      |
+| `standby_cluster` in DCS | not set             | `host: pg-cls1-prod1, port: 5432` |
+| PostgreSQL role          | read-write          | read-only (always in recovery)    |
+| WAL source               | archive-push to SMB | archive-get from SMB              |
+| SMB server IP            | `192.168.100.1`     | `192.168.200.1`                   |
 
 ### Verify after setup
 
@@ -528,12 +528,12 @@ Consul provides the DCS backend for Patroni and a web UI for cluster visibility.
 
 The Services page shows 4 registered services:
 
-| Service | Instances | Tags | Meaning |
-|---------|-----------|------|---------|
-| `consul` | 1 | — | Consul server itself |
-| `postgresql-16-main` | 1 | `db, primary` | Standalone PG instance on consul node |
-| `pg-cls1-dr` | 3 | `replica, standby-leader` | DC2 standby cluster nodes |
-| `pg-cls1-prod` | 3 | `master, primary, replica` | DC1 primary cluster nodes |
+| Service              | Instances | Tags                       | Meaning                               |
+| -------------------- | --------- | -------------------------- | ------------------------------------- |
+| `consul`             | 1         | —                          | Consul server itself                  |
+| `postgresql-16-main` | 1         | `db, primary`              | Standalone PG instance on consul node |
+| `pg-cls1-dr`         | 3         | `replica, standby-leader`  | DC2 standby cluster nodes             |
+| `pg-cls1-prod`       | 3         | `master, primary, replica` | DC1 primary cluster nodes             |
 
 The `master` and `primary` tags on `pg-cls1-prod` indicate the current PostgreSQL primary. A health check failure on any node turns its service indicator red.
 
@@ -677,12 +677,12 @@ ansible all -i hosts__multi_datacenter.yml -u ansible -b -m shell \
 Protects against split brain: a DC that was primary and comes back must not start as a writer while the other DC is the writer.
 The guard is deployed by the `primary_cluster` and `standby_cluster` roles (`tasks/custom/multidc_guard.yml`), so both playbooks install it.
 
-| Item | Path (on every node) | Purpose |
-|------|----------------------|---------|
-| Guard script | `/usr/local/bin/patroni_multidc_guard.sh` | Decides whether Patroni may start |
-| systemd drop-in | `/etc/systemd/system/patroni.service.d/multidc-guard.conf` | Runs the guard as `ExecStartPre` of `patroni.service` |
-| Node list | `{{ postgresql_data_dir }}/multicluster-nodes.json` | Node names of both DCs, rendered from `multidc_nodes` in `defaults/main.yml` |
-| Guard log | `/var/log/postgresql/multidc-guard.log` | One line per decision (`OK:` or `BLOCK:`) |
+| Item            | Path (on every node)                                       | Purpose                                                                      |
+| --------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Guard script    | `/usr/local/bin/patroni_multidc_guard.sh`                  | Decides whether Patroni may start                                            |
+| systemd drop-in | `/etc/systemd/system/patroni.service.d/multidc-guard.conf` | Runs the guard as `ExecStartPre` of `patroni.service`                        |
+| Node list       | `{{ postgresql_data_dir }}/multicluster-nodes.json`        | Node names of both DCs, rendered from `multidc_nodes` in `defaults/main.yml` |
+| Guard log       | `/var/log/postgresql/multidc-guard.log`                    | One line per decision (`OK:` or `BLOCK:`)                                    |
 
 **Keep `multidc_nodes` (defaults/main.yml) in sync with `hosts__multi_datacenter.yml`.** Each DC has its own inventory file, so the
 node list cannot be read from inventory groups.

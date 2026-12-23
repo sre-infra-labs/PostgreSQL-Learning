@@ -9,12 +9,12 @@ DBA has to promote standby cluster to primary without any coordination with appl
 
 ## Topology Reference
 
-| Cluster | Members | Role | Container IP | VIP |
-|---------|---------|------|-------------|-----|
-| **Primary** (before switchover) | docpg-cls1-pg1 | Leader | 172.18.0.11 | 172.18.0.10 (write) |
-| | docpg-cls1-pg2 | Sync Replica | 172.18.0.12 | 172.18.0.9 (read) |
-| | docpg-cls1-pg3 | Async Replica | 172.18.0.13 | — |
-| **Standby** (before switchover) | docpg-cls1-pg4 | Standby Leader | 172.18.0.14 | — |
+| Cluster                         | Members        | Role           | Container IP | VIP                 |
+| ------------------------------- | -------------- | -------------- | ------------ | ------------------- |
+| **Primary** (before switchover) | docpg-cls1-pg1 | Leader         | 172.18.0.11  | 172.18.0.10 (write) |
+|                                 | docpg-cls1-pg2 | Sync Replica   | 172.18.0.12  | 172.18.0.9 (read)   |
+|                                 | docpg-cls1-pg3 | Async Replica  | 172.18.0.13  | —                   |
+| **Standby** (before switchover) | docpg-cls1-pg4 | Standby Leader | 172.18.0.14  | —                   |
 
 The physical replication slot **`standby_cluster_slot`** on the primary cluster leader is provisioned
 and maintained automatically by Patroni (configured in `hosts.yml` via
@@ -106,9 +106,9 @@ docker exec docpg-cls1-pg4 \
 +----------------+-------------+----------------+-----------+----+-----------+------------------+
 | docpg-cls1-pg4 | 172.18.0.14 | Standby Leader | streaming |  2 |           |                  |
 +----------------+-------------+----------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg5 | 172.18.0.15 | Replica        | streaming |  2 |         0 |                  |
+| docpg-cls1-pg5 | 172.18.0.25 | Replica        | streaming |  2 |         0 |                  |
 +----------------+-------------+----------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg6 | 172.18.0.16 | Replica        | streaming |  2 |         0 | nofailover: true |
+| docpg-cls1-pg6 | 172.18.0.26 | Replica        | streaming |  2 |         0 | nofailover: true |
 |                |             |                |           |    |           | nosync: true     |
 +----------------+-------------+----------------+-----------+----+-----------+------------------+
 ```
@@ -123,22 +123,24 @@ patronictl list
 psql -h localhost -U postgres -d dba << 'EOF'
 CREATE EXTENSION IF NOT EXISTS citext;
 
-CREATE TABLE IF NOT EXISTS public.multi_dc_failover_test
-(
+CREATE TABLE IF NOT EXISTS public.repl_test
+(   id serial primary key,
     create_datetime timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     action          citext NOT NULL
 );
 
-INSERT INTO public.multi_dc_failover_test (action)
-VALUES ('Initial state: pg1 is primary'),
-      ('Initial state: pg4 is standby');
+INSERT INTO public.repl_test (action)
+VALUES ('Initial state: pg2 is primary with TL 3'),
+      ('Initial state: pg4 is standby with TL 3');
 
-SELECT * FROM public.multi_dc_failover_test ORDER BY create_datetime DESC;
+INSERT INTO public.repl_test (action) VALUES ('Initial state: pg1 is primary with TL - 1');
+
+SELECT * FROM public.repl_test ORDER BY create_datetime DESC;
 
 EOF
 
 docker exec docpg-cls1-pg1 \
-    psql -h localhost -U postgres -d dba -c "SELECT * FROM public.multi_dc_failover_test ORDER BY create_datetime DESC;"
+    psql -h localhost -U postgres -d dba -c "SELECT * FROM public.repl_test ORDER BY create_datetime DESC;"
 ```
 
 ---
@@ -146,7 +148,7 @@ docker exec docpg-cls1-pg1 \
 ### Step 2 — Stop Primary Cluster
 
 ```bash
-docker stop docpg-cls1-pg1 docpg-cls1-pg2 docpg-cls1-pg3
+docker stop docpg-cls1-pg{1,2,3}
 ```
 
 Verify all three are down:
@@ -173,66 +175,38 @@ docker exec docpg-cls1-pg4 \
   --set "standby_cluster=null" \
   --set "slots.standby_cluster_slot.type=physical"
 
+    :<<'COMMAND_OUTPUT'
+    --- 
+    +++ 
+    @@ -87,10 +87,9 @@
+      use_pg_rewind: true
+      use_slots: true
+    retry_timeout: 10
+    +slots:
+    -standby_cluster:
+    +  standby_cluster_slot:
+    -  host: 172.18.0.10
+    +    type: physical
+    -  port: 5432
+    -  primary_slot_name: standby_cluster_slot
+    synchronous_mode: true
+    synchronous_mode_strict: false
+    synchronous_node_count: 1
+
+    Configuration changed
+COMMAND_OUTPUT
+
 # Check cluster state again
 docker exec docpg-cls1-pg4 \
     patronictl -c /etc/patroni/patroni.yml list
-```
 
-> Output -
-```
-|------------$ docker exec docpg-cls1-pg4 \
-  patronictl -c /etc/patroni/patroni.yml \
-  edit-config docpg-cls1 --force \
-  --set "standby_cluster=null"
-
---- 
-+++ 
-@@ -75,10 +75,6 @@
-   use_pg_rewind: true
-   use_slots: true
- retry_timeout: 10
--standby_cluster:
--  host: 172.18.0.10
--  port: 5432
--  primary_slot_name: standby_cluster_slot
- synchronous_mode: true
- synchronous_mode_strict: false
- synchronous_node_count: 1
-Configuration changed
-
-
-|------------$ docker exec docpg-cls1-pg4 \
-  patronictl -c /etc/patroni/patroni.yml \
-  edit-config docpg-cls1 --force \
-  --set "slots.standby_cluster_slot.type=physical"
-
---- 
-+++ 
-@@ -75,6 +75,9 @@
-   use_pg_rewind: true
-   use_slots: true
- retry_timeout: 10
-+slots:
-+  standby_cluster_slot:
-+    type: physical
- synchronous_mode: true
- synchronous_mode_strict: false
- synchronous_node_count: 1
-Configuration changed
-
-
-|------------$ docker exec docpg-cls1-pg4 \
-    patronictl -c /etc/patroni/patroni.yml list
-+ Cluster: docpg-cls1 (7649716325149331488) --+-----------+----+-----------+------------------+
-| Member         | Host        | Role         | State     | TL | Lag in MB | Tags             |
-+----------------+-------------+--------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg4 | 172.18.0.14 | Leader       | running   |  3 |           |                  |
-+----------------+-------------+--------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg5 | 172.18.0.15 | Sync Standby | streaming |  3 |         0 |                  |
-+----------------+-------------+--------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg6 | 172.18.0.16 | Replica      | streaming |  3 |         0 | nofailover: true |
-|                |             |              |           |    |           | nosync: true     |
-+----------------+-------------+--------------+-----------+----+-----------+------------------+
+    :<<'COMMAND_OUTPUT'
+    + Cluster: docpg-cls1 (7722386313041631699) --+----+-----------+
+    | Member         | Host        | Role   | State   | TL | Lag in MB |
+    +----------------+-------------+--------+---------+----+-----------+
+    | docpg-cls1-pg4 | 172.18.0.14 | Leader | running |  3 |           |
+    +----------------+-------------+--------+---------+----+-----------+
+COMMAND_OUTPUT
 ```
 
 ---
@@ -240,319 +214,139 @@ Configuration changed
 ### Step 4 - Make data entries on new primary cluster during DR situation
 ```bash
 psql -h localhost -U postgres -d dba << 'EOF'
-INSERT INTO public.multi_dc_failover_test (action)
-VALUES ('During DR situation: Failover. pg4 is promoted to primary');
+INSERT INTO public.repl_test (action)
+VALUES ('During DR situation: Failover. pg4 is promoted to primary with tl 4');
 
-INSERT INTO public.multi_dc_failover_test (action)
+INSERT INTO public.repl_test (action)
 VALUES ('During DR situation: Failover. This is written from DR site');
 
-INSERT INTO public.multi_dc_failover_test (action)
+INSERT INTO public.repl_test (action)
 VALUES ('During DR situation: Failover. pg1 site is down.');
 
-SELECT * FROM public.multi_dc_failover_test ORDER BY create_datetime DESC limit 10;
+SELECT * FROM public.repl_test ORDER BY create_datetime DESC limit 10;
 
 EOF
 ```
 
-> Output
-
-```
-root@docpg-cls1-pg4:/# psql -h localhost -U postgres -d dba << 'EOF'
-INSERT INTO public.multi_dc_failover_test (action)
-VALUES ('During DR situation: pg4 is primary'),
-      ('During DR situation: This is written from DR site');
-
-SELECT * FROM public.multi_dc_failover_test ORDER BY create_datetime DESC limit 10;
-
-EOF
-
-INSERT 0 2
-        create_datetime        |                      action                       
--------------------------------+---------------------------------------------------
- 2026-06-10 05:49:01.959929+00 | During DR situation: pg4 is primary
- 2026-06-10 05:49:01.959929+00 | During DR situation: This is written from DR site
- 2026-06-10 05:38:03.774701+00 | Initial state: pg1 is primary
-(3 rows)
-```
-
 ---
 
-### Step 5 - For single member primary cluster, `Add new replicas` in cluster as we don't know how long the Disaster will last
+### Step 5 — Bring Old Primary Cluster Nodes back online
 
-```
-# Build new containers for new replicas
-ansible-playbook -i hosts.yml playbook-setup-standby-cluster-containers.yml 2>&1 | tee logs/playbook-setup-standby-cluster-containers.yml.log
-
-# Check containers that are online
-docker ps --filter name=docpg-cls1-pg --format "table {{.Names}}\t{{.Status}}"
-
-# Add standby cluster replicas (default):
-ansible-playbook -i hosts.yml playbook-add-replicas.yml --vault-password-file=vault-pass 2>&1 \
-    | tee logs/playbook-add-replicas.yml.log
-
-# DO NOT RUN THIS: Add primary cluster replicas:
-ansible-playbook -i hosts.yml playbook-add-replicas.yml --vault-password-file=vault-pass \
-  -e host_group_for_new_replica=primary_cluster 2>&1 | tee logs/playbook-add-replicas.log
-```
-
----
-
-### Step 6 — Bring Old Primary Cluster Back Up
-
-Start the old primary cluster containers and Patroni. Because the old cluster's etcd DCS still
-holds the previous leader state and has **no `standby_cluster` config yet**, Patroni will elect
-a leader among pg1/pg2/pg3. This is expected — the cluster comes up momentarily as a standalone
-(non-standby) primary. **Do not allow application writes to it.** The standby config is applied
-in Next Step.
+Since **multidc guard** is in place, the patroni service on either of the old primary cluster node will not come online.
+This prevents un-expected Timeline increase, or Split-Brain scenario.
 
 ```bash
 # Start containers if they were stopped in Step 5
-docker start docpg-cls1-pg1 docpg-cls1-pg2 docpg-cls1-pg3
+docker start docpg-cls1-pg{1..3}
+
+# Due to patroni_multidc_guard, patroni service should stay in "failed state".
+  # Check status of patroni service on leader node of old primary
+sudo systemctl status patroni
+
+    :<<'COMMAND_OUTPUT'
+    ● patroni.service - Patroni 4.0.6 HA PostgreSQL Cluster
+        Loaded: loaded (/etc/systemd/system/patroni.service; enabled; preset: disabled)
+        Drop-In: /etc/systemd/system/patroni.service.d
+                └─multidc-guard.conf
+        Active: activating (auto-restart) (Result: exit-code) since Wed 2026-12-23 14:17:19 UTC; 1s ago
+          Docs: https://patroni.readthedocs.io
+        Process: 936 ExecStartPre=/usr/local/bin/patroni_multidc_guard.sh (code=exited, status=77)
+            CPU: 359ms
+COMMAND_OUTPUT
+
+# Check multidc-guard logs
+sudo tail /var/log/postgresql/multidc-guard.log
+    :<<'COMMAND_OUTPUT'
+    2026-12-23 14:18:53 [docpg-cls1-pg2] BLOCK: docpg-cls1-pg2 is in the primary cluster config but writer(s) found in other DC: docpg-cls1-pg4
+    2026-12-23 14:18:58 [docpg-cls1-pg2] BLOCK: docpg-cls1-pg2 is in the primary cluster config but writer(s) found in other DC: docpg-cls1-pg4
+    2026-12-23 14:19:04 [docpg-cls1-pg2] BLOCK: docpg-cls1-pg2 is in the primary cluster config but writer(s) found in other DC: docpg-cls1-pg4
+    2026-12-23 14:19:09 [docpg-cls1-pg2] BLOCK: docpg-cls1-pg2 is in the primary cluster config but writer(s) found in other DC: docpg-cls1-pg4
+    2026-12-23 14:19:15 [docpg-cls1-pg2] BLOCK: docpg-cls1-pg2 is in the primary cluster config but writer(s) found in other DC: docpg-cls1-pg4
+COMMAND_OUTPUT
+
+# Check journalctl
+sudo journalctl -u patroni
+    :<<'COMMAND_OUTPUT'
+Dec 23 14:13:33 docpg-cls1-pg2 systemd[1]: Starting Patroni 4.0.6 HA PostgreSQL Cluster...
+Dec 23 14:13:34 docpg-cls1-pg2 patroni_multidc_guard.sh[101]: BLOCK: docpg-cls1-pg2 is in the primary cluster config but writer(s) found in other DC: docpg-cls1-pg4
+Dec 23 14:13:34 docpg-cls1-pg2 systemd[1]: patroni.service: Control process exited, code=exited, status=77/NOPERM
+Dec 23 14:13:34 docpg-cls1-pg2 systemd[1]: patroni.service: Failed with result 'exit-code'.
+Dec 23 14:13:34 docpg-cls1-pg2 systemd[1]: Failed to start Patroni 4.0.6 HA PostgreSQL Cluster.
+Dec 23 14:13:39 docpg-cls1-pg2 systemd[1]: patroni.service: Scheduled restart job, restart counter is at 1.
+Dec 23 14:13:39 docpg-cls1-pg2 systemd[1]: Stopped Patroni 4.0.6 HA PostgreSQL Cluster.
+Dec 23 14:13:39 docpg-cls1-pg2 systemd[1]: Starting Patroni 4.0.6 HA PostgreSQL Cluster...
+Dec 23 14:13:39 docpg-cls1-pg2 patroni_multidc_guard.sh[122]: BLOCK: docpg-cls1-pg2 is in the primary cluster config but writer(s) found in other DC: docpg-cls1-pg4
+COMMAND_OUTPUT
 
 ```
-
-> **⚠️ Do not allow application traffic to this cluster.**
-> It holds a stale copy of data and will be demoted to standby in the next steps.
 
 ---
 
-> [!NOTE] **Start guard (current behaviour).** With the multi-DC start guard installed (see `docker-based-postgresql-cluster-ubuntu.md`,
-> section "Multi-DC Start Guard & Automatic Rejoin"), the old primary nodes do **not** elect a leader in this step. Each start is
-> blocked (`status=77`) because pg4 is already a writer, so PostgreSQL does not start and the timeline does not change. This is correct.
-> Check the decisions with `tail /var/log/postgresql/multidc-guard.log` on each node.
->
-> The rejoin in Steps 7 to 10 is now automated: running `playbook-install-primary-cluster.yml --tags multidc_guard` sets the
-> `standby_cluster` config and restarts the old primary as a standby. Steps 7 to 10 below are the manual fallback.
+### Step 6 - Demote the old primary to Standby Cluster
 
-### Step 7 — Set old primary cluster into maintenance mode
+After this step, old primary would become new standby cluster. Thus, multi dc cluster setup is healthy again.
 
 ```bash
-# Set to maintenance mode
-docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml pause --wait docpg-cls1
-
-# Verify maintenance mode
-docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml list
-```
-
-> Output -
-
-```
-root@docpg-cls1-pg1:/# 
-root@docpg-cls1-pg1:/# patronictl list
-
-+ Cluster: docpg-cls1 (7649716325149331488) --+-----------+----+-----------+------------------+
-| Member         | Host        | Role         | State     | TL | Lag in MB | Tags             |
-+----------------+-------------+--------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg1 | 172.18.0.11 | Leader       | running   |  3 |           |                  |
-+----------------+-------------+--------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg2 | 172.18.0.12 | Sync Standby | streaming |  3 |         0 |                  |
-+----------------+-------------+--------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg3 | 172.18.0.13 | Replica      | streaming |  3 |         0 | nofailover: true |
-|                |             |              |           |    |           | nosync: true     |
-+----------------+-------------+--------------+-----------+----+-----------+------------------+
- Maintenance mode: on
-```
-
-> [!NOTE] We can notice that old primary cluster is in `maintenance mode`. Has a `Leader` and one Timeline higher than new primary cluster.
-
----
-
-### Step 8 — Add `standby_cluster` Config to Old Primary Cluster
-
-Write the `standby_cluster` block into the old cluster's DCS, pointing it at pg4. 
-Patroni propagates this to all members automatically.
-
-The old primary cluster will connect to the new primary (pg4) and stream using the **`standby_cluster_slot`** (which we permanently provisioned in pg4's DCS back in Step 6).
-
-```bash
-# Update cluster 
-docker exec docpg-cls1-pg1 \
-  patronictl -c /etc/patroni/patroni.yml \
+# Demote old primary cluster to standby_cluster by modifying patroni config
+patronictl -c /etc/patroni/patroni.yml \
   edit-config docpg-cls1 --force \
   --set "standby_cluster.host=docpg-cls1-pg4" \
   --set "standby_cluster.port=5432" \
   --set "standby_cluster.primary_slot_name=standby_cluster_slot" \
   --set "slots.standby_cluster_slot.type=null"
 
-# Verify maintenance mode
-docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml list
-```
+    :<<COMMAND_OUTPUT
+    --- 
+    +++ 
+    @@ -88,9 +88,10 @@
+      use_pg_rewind: true
+      use_slots: true
+    retry_timeout: 10
+    -slots:
+    -  standby_cluster_slot:
+    +standby_cluster:
+    -    type: physical
+    +  host: docpg-cls1-pg4
+    +  port: 5432
+    +  primary_slot_name: standby_cluster_slot
+    synchronous_mode: true
+    synchronous_mode_strict: false
+    synchronous_node_count: 1
 
-> Output -
-```
-|------------$ docker exec docpg-cls1-pg1 \
-  patronictl -c /etc/patroni/patroni.yml \
-  edit-config docpg-cls1 --force \
-  --set "standby_cluster.host=docpg-cls1-pg4" \
-  --set "standby_cluster.port=5432" \
-  --set "standby_cluster.primary_slot_name=standby_cluster_slot" \
-  --set "slots.standby_cluster_slot.type=null"
-
---- 
-+++ 
-@@ -76,9 +76,10 @@
-   use_pg_rewind: true
-   use_slots: true
- retry_timeout: 10
--slots:
--  standby_cluster_slot:
--    type: physical
-+standby_cluster:
-+  host: docpg-cls1-pg4
-+  port: 5432
-+  primary_slot_name: standby_cluster_slot
- synchronous_mode: true
- synchronous_mode_strict: false
- synchronous_node_count: 1
-Configuration changed
+    Configuration changed
+COMMAND_OUTPUT
 
 
-root@docpg-cls1-pg1:/# patronictl -c /etc/patroni/patroni.yml list
-+ Cluster: docpg-cls1 (7650002457948901374) ----+-----------+----+-----------+------------------+
-| Member         | Host        | Role           | State     | TL | Lag in MB | Tags             |
-+----------------+-------------+----------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg1 | 172.18.0.11 | Standby Leader | running   | 11 |           |                  |
-+----------------+-------------+----------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg2 | 172.18.0.12 | Replica        | streaming | 11 |         0 |                  |
-+----------------+-------------+----------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg3 | 172.18.0.13 | Replica        | streaming | 11 |         0 | nofailover: true |
-|                |             |                |           |    |           | nosync: true     |
-+----------------+-------------+----------------+-----------+----+-----------+------------------+
+# Check patroni cluster state
+patronictl -c /etc/patroni/patroni.yml list
 
-root@docpg-cls1-pg4:/# patronictl -c /etc/patroni/patroni.yml list
-+ Cluster: docpg-cls1 (7650002457948901374) ------+----+-----------+
-| Member         | Host        | Role   | State   | TL | Lag in MB |
-+----------------+-------------+--------+---------+----+-----------+
-| docpg-cls1-pg4 | 172.18.0.14 | Leader | running | 10 |           |
-+----------------+-------------+--------+---------+----+-----------+
-```
+    :<<COMMAND_OUTPUT
+    + Cluster: docpg-cls1 (7722476289741638002) ----+-----------+----+-----------+------------------+
+    | Member         | Host        | Role           | State     | TL | Lag in MB | Tags             |
+    +----------------+-------------+----------------+-----------+----+-----------+------------------+
+    | docpg-cls1-pg1 | 172.18.0.11 | Replica        | streaming |  4 |         0 |                  |
+    +----------------+-------------+----------------+-----------+----+-----------+------------------+
+    | docpg-cls1-pg2 | 172.18.0.12 | Standby Leader | streaming |  4 |           |                  |
+    +----------------+-------------+----------------+-----------+----+-----------+------------------+
+    | docpg-cls1-pg3 | 172.18.0.13 | Replica        | streaming |  4 |         0 | nofailover: true |
+    |                |             |                |           |    |           | nosync: true     |
+    +----------------+-------------+----------------+-----------+----+-----------+------------------+
+COMMAND_OUTPUT
 
-> [!CRITICAL] We can see from above output that old primary cluster timeline is greater than new primary cluster timeline.
 
----
+# Validate that data from dc2 is coming to dc1 (new standby cluster)
+psql -d dba -c "select * from repl_test;"
 
-### Step 9 - If `Timeline` issue is present (old primary TL > new primary TL), then Increment new primary cluster timeline
-
-```
-# **** Run 01
-patronictl -c /etc/patroni/patroni.yml failover --candidate docpg-cls1-pg5 --force
-sleep 15
-patronictl -c /etc/patroni/patroni.yml failover --candidate docpg-cls1-pg4 --force
-
-# **** Run 02
-patronictl -c /etc/patroni/patroni.yml failover --candidate docpg-cls1-pg5 --force
-sleep 15
-patronictl -c /etc/patroni/patroni.yml failover --candidate docpg-cls1-pg4 --force
+    :<<COMMAND_OUTPUT
+ id |        create_datetime        |                               action                               
+----+-------------------------------+--------------------------------------------------------------------
+  1 | 2026-12-23 14:05:12.324656+00 | Initial state: pg1 is primary with TL - 1
+ 34 | 2026-12-23 14:09:44.511535+00 | initial state: pg2 is primary with TL 3
+ 67 | 2026-12-23 14:12:47.140243+00 | During DR situation: Writing on pg4 with TL 4. dc1 nodes are down.
+(3 rows)
+COMMAND_OUTPUT
 
 ```
 
----
 
-### Step 10 - If old primary (pg1/pg2/pg3) got demoted to standby, and new primary got higher timeline, then take it out of `maintenance` mode
-
-```bash
-echo "=== Resume old primary cluster (pg1/pg2/pg3) ==="
-docker exec docpg-cls1-pg1 \
-  patronictl -c /etc/patroni/patroni.yml resume --wait docpg-cls1
-
-# Check the cluster(s) state
-echo "=== Check new primary cluster (pg4) ==="
-docker exec docpg-cls1-pg4 patronictl -c /etc/patroni/patroni.yml list
-echo "=== Check new standby cluster (pg1/pg2/pg3) ==="
-docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml list
-```
-
-> Output -
-
-```
-root@docpg-cls1-pg1:/# patronictl -c /etc/patroni/patroni.yml resume --wait docpg-cls1
-
-'resume' request sent, waiting until it is recognized by all nodes
-Success: cluster management is resumed
-root@docpg-cls1-pg1:/# 
-
-
-|------------$ echo "=== Check new primary cluster (pg4) ==="
-docker exec docpg-cls1-pg4 patronictl -c /etc/patroni/patroni.yml list
-echo "=== Check new standby cluster (pg1/pg2/pg3) ==="
-docker exec docpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml list
-
-=== Check new primary cluster (pg4) ===
-+ Cluster: docpg-cls1 (7649716325149331488) --+-----------+----+-----------+------------------+
-| Member         | Host        | Role         | State     | TL | Lag in MB | Tags             |
-+----------------+-------------+--------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg4 | 172.18.0.14 | Leader       | running   |  7 |           |                  |
-+----------------+-------------+--------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg5 | 172.18.0.15 | Sync Standby | streaming |  7 |         0 |                  |
-+----------------+-------------+--------------+-----------+----+-----------+------------------+
-| docpg-cls1-pg6 | 172.18.0.16 | Replica      | streaming |  7 |         0 | nofailover: true |
-|                |             |              |           |    |           | nosync: true     |
-+----------------+-------------+--------------+-----------+----+-----------+------------------+
-
-=== Check new standby cluster (pg1/pg2/pg3) ===
-+ Cluster: docpg-cls1 (7649716325149331488) ---------+----+-----------+------------------+
-| Member         | Host        | Role    | State     | TL | Lag in MB | Tags             |
-+----------------+-------------+---------+-----------+----+-----------+------------------+
-| docpg-cls1-pg1 | 172.18.0.11 | Replica | stopped   |    |   unknown |                  |
-+----------------+-------------+---------+-----------+----+-----------+------------------+
-| docpg-cls1-pg2 | 172.18.0.12 | Replica | stopped   |    |   unknown |                  |
-+----------------+-------------+---------+-----------+----+-----------+------------------+
-| docpg-cls1-pg3 | 172.18.0.13 | Replica | streaming |  7 |         0 | nofailover: true |
-|                |             |         |           |    |           | nosync: true     |
-+----------------+-------------+---------+-----------+----+-----------+------------------+
-```
-
----
-
-### Step 12 - Make data entries on new primary cluster after old primary cluster has joined as new standby cluster
-```bash
-psql -h localhost -U postgres -d dba << 'EOF'
-INSERT INTO public.multi_dc_failover_test (action)
-VALUES ('During DR situation: pg1 cluster has joined as new standby cluster');
-
-SELECT * FROM public.multi_dc_failover_test ORDER BY create_datetime DESC limit 10;
-
-EOF
-```
-
-> Output
-
-```
-root@docpg-cls1-pg4:/# psql -h localhost -U postgres -d dba << 'EOF'
-INSERT INTO public.multi_dc_failover_test (action)
-VALUES ('During DR situation: pg1 cluster has joined as new standby cluster');
-
-SELECT * FROM public.multi_dc_failover_test ORDER BY create_datetime DESC limit 10;
-
-EOF
-
-INSERT 0 1
-        create_datetime        |                               action                               
--------------------------------+--------------------------------------------------------------------
- 2026-06-10 06:25:19.277654+00 | During DR situation: pg1 cluster has joined as new standby cluster
- 2026-06-10 05:49:01.959929+00 | During DR situation: pg4 is primary
- 2026-06-10 05:49:01.959929+00 | During DR situation: This is written from DR site
- 2026-06-10 05:38:03.774701+00 | Initial state: pg1 is primary
-(4 rows)
-```
-
----
-
-### Failback to old primary cluster
-
-```bash
-psql -h localhost -U postgres -d dba << 'EOF'
-INSERT INTO public.multi_dc_failover_test (action)
-VALUES ('During DR situation: Failback. pg1 is promoted to primary');
-
-INSERT INTO public.multi_dc_failover_test (action)
-VALUES ('During DR situation: Failback. This is written from primary site');
-
-INSERT INTO public.multi_dc_failover_test (action)
-VALUES ('During DR situation: Failback. pg4 site is down.');
-
-SELECT * FROM public.multi_dc_failover_test ORDER BY create_datetime DESC limit 10;
-
-EOF
-```
 

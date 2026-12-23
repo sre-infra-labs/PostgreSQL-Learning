@@ -4,17 +4,17 @@
 
 ## Architecture
 
-| Component | DC1 (prod) | DC2 (dr) |
-|-----------|-----------|---------|
-| Consul / HAProxy | `pg-consul-rhel` (192.168.100.41) | — |
-| Primary Cluster | `pg-cls2-prod0/1/2` (192.168.100.47-49) | — |
-| Standby Cluster | — | `pg-cls2-dr0/1/2` (192.168.200.47-49) |
-| Hypervisor / SMB host | `ryzen9` (192.168.100.1) | `ryzen9` (192.168.200.1) |
-| SMB share path | `//192.168.100.1/share-stalestorage` | `//192.168.200.1/share-stalestorage` |
-| Mount point | `/stale-storage/share-stalestorage` | `/stale-storage/share-stalestorage` |
-| pgBackRest backup path | `/stale-storage/share-stalestorage/pgbackrest_backups` | same |
-| pgBackRest stanza | `pg-cls2` | `pg-cls2` |
-| pgBackRest repo type | `posix` (CIFS/SMB mount) | `posix` (CIFS/SMB mount) |
+| Component              | DC1 (prod)                                             | DC2 (dr)                              |
+| ---------------------- | ------------------------------------------------------ | ------------------------------------- |
+| Consul / HAProxy       | `pg-consul-rhel` (192.168.100.41)                      | —                                     |
+| Primary Cluster        | `pg-cls2-prod0/1/2` (192.168.100.47-49)                | —                                     |
+| Standby Cluster        | —                                                      | `pg-cls2-dr0/1/2` (192.168.200.47-49) |
+| Hypervisor / SMB host  | `ryzen9` (192.168.100.1)                               | `ryzen9` (192.168.200.1)              |
+| SMB share path         | `//192.168.100.1/share-stalestorage`                   | `//192.168.200.1/share-stalestorage`  |
+| Mount point            | `/stale-storage/share-stalestorage`                    | `/stale-storage/share-stalestorage`   |
+| pgBackRest backup path | `/stale-storage/share-stalestorage/pgbackrest_backups` | same                                  |
+| pgBackRest stanza      | `pg-cls2`                                              | `pg-cls2`                             |
+| pgBackRest repo type   | `posix` (CIFS/SMB mount)                               | `posix` (CIFS/SMB mount)              |
 
 > **Note on cifs-utils:** RHEL nodes have no internet access. The RPM
 > `cifs-utils-7.5-2.el9.x86_64.rpm` must be pre-downloaded on the Ansible controller
@@ -339,12 +339,12 @@ chown postgres:postgres /var/spool/pgbackrest
 Protects against split brain: a DC that was primary and comes back must not start as a writer while the other DC is the writer.
 The guard is deployed by the `primary_cluster` and `standby_cluster` roles (`tasks/custom/multidc_guard.yml`), so both playbooks install it.
 
-| Item | Path (on every node) | Purpose |
-|------|----------------------|---------|
-| Guard script | `/usr/local/bin/patroni_multidc_guard.sh` | Decides whether Patroni may start |
-| systemd drop-in | `/etc/systemd/system/patroni.service.d/multidc-guard.conf` | Runs the guard as `ExecStartPre` of `patroni.service` |
-| Node list | `{{ postgresql_data_dir }}/multicluster-nodes.json` | Node names of both DCs, rendered from `multidc_nodes` in `defaults/main.yml` |
-| Guard log | `/var/log/postgresql/multidc-guard.log` | One line per decision (`OK:` or `BLOCK:`) |
+| Item            | Path (on every node)                                       | Purpose                                                                      |
+| --------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Guard script    | `/usr/local/bin/patroni_multidc_guard.sh`                  | Decides whether Patroni may start                                            |
+| systemd drop-in | `/etc/systemd/system/patroni.service.d/multidc-guard.conf` | Runs the guard as `ExecStartPre` of `patroni.service`                        |
+| Node list       | `{{ postgresql_data_dir }}/multicluster-nodes.json`        | Node names of both DCs, rendered from `multidc_nodes` in `defaults/main.yml` |
+| Guard log       | `/var/log/postgresql/multidc-guard.log`                    | One line per decision (`OK:` or `BLOCK:`)                                    |
 
 **Keep `multidc_nodes` (defaults/main.yml) in sync with `hosts__multi_datacenter.yml`.** Each DC has its own inventory file, so the
 node list cannot be read from inventory groups.

@@ -189,19 +189,19 @@ ansible-playbook -i hosts.yml playbook-install-pg-standalone.yml \
 
 ## What Gets Installed
 
-| Component | Version | Purpose |
-|-----------|---------|---------|
-| PostgreSQL | 18 (configurable) | Database |
-| pgBackRest | Latest | Backup & WAL archiving |
-| pg_stat_statements | Built-in | Query statistics |
-| pg_cron | Built-in | Scheduled jobs |
+| Component          | Version           | Purpose                |
+| ------------------ | ----------------- | ---------------------- |
+| PostgreSQL         | 18 (configurable) | Database               |
+| pgBackRest         | Latest            | Backup & WAL archiving |
+| pg_stat_statements | Built-in          | Query statistics       |
+| pg_cron            | Built-in          | Scheduled jobs         |
 
 ## Services Running in Container
 
-| Service | Port | Access |
-|---------|------|--------|
-| PostgreSQL | 5432 | Via `docker exec` |
-| systemd | — | For service management |
+| Service    | Port | Access                 |
+| ---------- | ---- | ---------------------- |
+| PostgreSQL | 5432 | Via `docker exec`      |
+| systemd    | —    | For service management |
 
 ## Directory Structure Quick Reference
 

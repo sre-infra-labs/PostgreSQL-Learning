@@ -157,17 +157,17 @@ Host (ryzen9 — Ubuntu 24.04)
 
 **Primary Cluster (Region A)**
 
-| Node | Designed Role   | Patroni Tag     | Notes                                    |
-|------|-----------------|-----------------|------------------------------------------|
-| podpg-cls1-pg1  | Leader          | —               | Primary; writes committed only after podpg-cls1-pg2 acks WAL |
-| podpg-cls1-pg2  | Sync Standby    | —               | `synchronous_node_count=1`; zero data loss on podpg-cls1-pg1 failure |
-| podpg-cls1-pg3  | Replica         | `nosync: true`  | Always async; never elected Sync Standby |
+| Node           | Designed Role | Patroni Tag    | Notes                                                                |
+| -------------- | ------------- | -------------- | -------------------------------------------------------------------- |
+| podpg-cls1-pg1 | Leader        | —              | Primary; writes committed only after podpg-cls1-pg2 acks WAL         |
+| podpg-cls1-pg2 | Sync Standby  | —              | `synchronous_node_count=1`; zero data loss on podpg-cls1-pg1 failure |
+| podpg-cls1-pg3 | Replica       | `nosync: true` | Always async; never elected Sync Standby                             |
 
 **Standby Cluster (Region B)**
 
-| Node | Designed Role          | Notes                                                          |
-|------|------------------------|----------------------------------------------------------------|
-| podpg-cls1-pg4  | Standby Cluster Leader | Streams from primary VIP (172.18.0.10); read-only until promoted |
+| Node           | Designed Role          | Notes                                                            |
+| -------------- | ---------------------- | ---------------------------------------------------------------- |
+| podpg-cls1-pg4 | Standby Cluster Leader | Streams from primary VIP (172.18.0.10); read-only until promoted |
 
 Roles in Region A are dynamic — Patroni may promote podpg-cls1-pg2 or podpg-cls1-pg3 on failover. The designed topology is
 restored via `patronictl switchover` after recovery. podpg-cls1-pg3 can become leader in a disaster but will never
@@ -227,17 +227,17 @@ Notes:
 
 ## Component Stack
 
-| Component        | Version   | Role                                             |
-|------------------|-----------|--------------------------------------------------|
-| PostgreSQL       | 18 (PGDG) | Database engine                                  |
-| Patroni          | 4.0.6     | HADR orchestration (automatic failover)          |
-| etcd             | 3.5.17    | DCS — distributed configuration store           |
-| pgBackRest       | latest    | Backup & restore (POSIX shared volume)           |
-| pgBouncer        | latest    | Connection pooler per node                       |
-| HAProxy          | 2.8.x     | TCP proxy with Patroni API health checks         |
-| Keepalived       | 2.2.x     | VRRP VIP management (unicast, no multicast)      |
-| pg_exporter      | 0.17.1    | Prometheus metrics                               |
-| pg_wait_tracer   | main      | Wait event tracing (compiled from source)        |
+| Component      | Version   | Role                                        |
+| -------------- | --------- | ------------------------------------------- |
+| PostgreSQL     | 18 (PGDG) | Database engine                             |
+| Patroni        | 4.0.6     | HADR orchestration (automatic failover)     |
+| etcd           | 3.5.17    | DCS — distributed configuration store       |
+| pgBackRest     | latest    | Backup & restore (POSIX shared volume)      |
+| pgBouncer      | latest    | Connection pooler per node                  |
+| HAProxy        | 2.8.x     | TCP proxy with Patroni API health checks    |
+| Keepalived     | 2.2.x     | VRRP VIP management (unicast, no multicast) |
+| pg_exporter    | 0.17.1    | Prometheus metrics                          |
+| pg_wait_tracer | main      | Wait event tracing (compiled from source)   |
 
 ---
 
@@ -487,12 +487,12 @@ Both parts are deployed by `roles/pg_cluster` (`tasks/custom/multidc_guard.yml`)
 
 ### What is installed
 
-| Item | Path (on every node) | Purpose |
-|------|----------------------|---------|
-| Guard script | `/usr/local/bin/patroni_multidc_guard.sh` | Decides whether Patroni may start |
-| systemd drop-in | `/etc/systemd/system/patroni.service.d/multidc-guard.conf` | Runs the guard as `ExecStartPre` of `patroni.service` |
-| Node list | `{{ postgresql_data_dir }}/multicluster-nodes.json` | Nodes of each DC group (`primary_cluster`, `standby_cluster`), rendered from `hosts.yml` |
-| Guard log | `/var/log/postgresql/multidc-guard.log` | One line per decision (`OK:` or `BLOCK:`) |
+| Item            | Path (on every node)                                       | Purpose                                                                                  |
+| --------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Guard script    | `/usr/local/bin/patroni_multidc_guard.sh`                  | Decides whether Patroni may start                                                        |
+| systemd drop-in | `/etc/systemd/system/patroni.service.d/multidc-guard.conf` | Runs the guard as `ExecStartPre` of `patroni.service`                                    |
+| Node list       | `{{ postgresql_data_dir }}/multicluster-nodes.json`        | Nodes of each DC group (`primary_cluster`, `standby_cluster`), rendered from `hosts.yml` |
+| Guard log       | `/var/log/postgresql/multidc-guard.log`                    | One line per decision (`OK:` or `BLOCK:`)                                                |
 
 The node list is written only after the data directory is initialised (`PG_VERSION` exists), so a first bootstrap is not affected.
 
@@ -1122,15 +1122,15 @@ podman exec podpg-cls1-pg1 patronictl -c /etc/patroni/patroni.yml switchover pg-
 
 Track the state at each phase of the test. Example for Cycle 1:
 
-| Phase | Timeline | podpg-cls1-pg1 Role | podpg-cls1-pg2 Role | podpg-cls1-pg3 Role | podpg-cls1-pg1 State | podpg-cls1-pg2 State | podpg-cls1-pg3 State | VIP Location | Lag = 0 |
-|-------|----------|----------|----------|----------|-----------|-----------|-----------|--------------|---------|
-| Pre-DR | 1 | Leader | Sync Standby | Replica | running | running | running | podpg-cls1-pg1 | ✓ |
-| Disaster | 1 | Leader | Sync Standby | Replica | **offline** | **offline** | running | podpg-cls1-pg1 (old) | N/A |
-| Detected | 1 | offline | offline | Replica | offline | offline | streaming | none | N/A |
-| Promoted | **2** | offline | offline | **Leader** | offline | offline | running | **podpg-cls1-pg3** | N/A |
-| DR Active | 2 | offline | offline | Leader | offline | offline | running | podpg-cls1-pg3 | N/A |
-| Recovery | 2 | Replica | Replica | Leader | starting | starting | running | podpg-cls1-pg3 | N/A → ✓ |
-| Restored | **3** | **Leader** | **Sync Standby** | **Replica** | running | streaming | streaming | **podpg-cls1-pg1** | ✓ |
+| Phase     | Timeline | podpg-cls1-pg1 Role | podpg-cls1-pg2 Role | podpg-cls1-pg3 Role | podpg-cls1-pg1 State | podpg-cls1-pg2 State | podpg-cls1-pg3 State | VIP Location         | Lag = 0 |
+| --------- | -------- | ------------------- | ------------------- | ------------------- | -------------------- | -------------------- | -------------------- | -------------------- | ------- |
+| Pre-DR    | 1        | Leader              | Sync Standby        | Replica             | running              | running              | running              | podpg-cls1-pg1       | ✓       |
+| Disaster  | 1        | Leader              | Sync Standby        | Replica             | **offline**          | **offline**          | running              | podpg-cls1-pg1 (old) | N/A     |
+| Detected  | 1        | offline             | offline             | Replica             | offline              | offline              | streaming            | none                 | N/A     |
+| Promoted  | **2**    | offline             | offline             | **Leader**          | offline              | offline              | running              | **podpg-cls1-pg3**   | N/A     |
+| DR Active | 2        | offline             | offline             | Leader              | offline              | offline              | running              | podpg-cls1-pg3       | N/A     |
+| Recovery  | 2        | Replica             | Replica             | Leader              | starting             | starting             | running              | podpg-cls1-pg3       | N/A → ✓ |
+| Restored  | **3**    | **Leader**          | **Sync Standby**    | **Replica**         | running              | streaming            | streaming            | **podpg-cls1-pg1**   | ✓       |
 
 Repeat the same matrix for Cycle 2 and compare timings.
 
@@ -1868,14 +1868,14 @@ name (`pg-podman-cls1`) as the primary cluster, which enables seamless failover 
 
 **Key Differences from a Normal Replica**:
 
-| Feature              | Normal Replica (podpg-cls1-pg2, podpg-cls1-pg3) | Standby Cluster (podpg-cls1-pg4)              |
-|----------------------|---------------------------|------------------------------------|
-| Managed by Patroni   | Yes (same cluster)        | Yes (separate Patroni instance)    |
-| etcd                 | Shared 3-node cluster     | Own single-node etcd               |
-| Read queries         | Via primary DC HAProxy    | Direct: localhost:5437             |
-| Write after promote  | Via switchover only       | Via `patronictl promote` or direct |
-| Cluster name         | pg-podman-cls1            | pg-podman-cls1 (same)              |
-| Streaming source     | primary (podpg-cls1-pg1)             | Primary VIP (172.18.0.10)          |
+| Feature             | Normal Replica (podpg-cls1-pg2, podpg-cls1-pg3) | Standby Cluster (podpg-cls1-pg4)   |
+| ------------------- | ----------------------------------------------- | ---------------------------------- |
+| Managed by Patroni  | Yes (same cluster)                              | Yes (separate Patroni instance)    |
+| etcd                | Shared 3-node cluster                           | Own single-node etcd               |
+| Read queries        | Via primary DC HAProxy                          | Direct: localhost:5437             |
+| Write after promote | Via switchover only                             | Via `patronictl promote` or direct |
+| Cluster name        | pg-podman-cls1                                  | pg-podman-cls1 (same)              |
+| Streaming source    | primary (podpg-cls1-pg1)                        | Primary VIP (172.18.0.10)          |
 
 ### Setup podpg-cls1-pg4 Container
 
@@ -2635,17 +2635,17 @@ a multi-datacenter architecture (podpg-cls1-pg1–podpg-cls1-pg3 primary, podpg-
 
 ### Key Playbooks and Roles
 
-| File | Purpose | Notes |
-|------|---------|-------|
-| `playbook-setup-podman.yml` | Create all containers (podpg-cls1-pg1–podpg-cls1-pg4) | Phase 1 — runs before cluster install |
-| `playbook-install-pg-cluster.yml` | Install primary cluster | Phase 2a — podpg-cls1-pg1, podpg-cls1-pg2, podpg-cls1-pg3 only |
-| `playbook-install-standby-cluster.yml` | Install standby cluster | Phase 2b — podpg-cls1-pg4 only |
-| `playbook-cleanup.yml` | Teardown all containers + volumes | Uses podman commands |
-| `roles/podman_infrastructure/` | Podman container orchestration role | podpg-cls1-pg1–podpg-cls1-pg4 definitions |
-| `roles/podman_infrastructure/defaults/main.yml` | Container definitions (network, ports, volumes) | All 4 nodes |
-| `roles/podman_infrastructure/tasks/custom/pg_containers.yml` | Create all pg containers | Podman-specific syntax |
-| `roles/pg_cluster/templates/patroni.yml.j2` | Patroni config (with standby_cluster block) | Conditional for podpg-cls1-pg4 |
-| `roles/pg_cluster/templates/etcd.env.j2` | etcd config (single-node for podpg-cls1-pg4) | Conditional bootstrap |
+| File                                                         | Purpose                                               | Notes                                                          |
+| ------------------------------------------------------------ | ----------------------------------------------------- | -------------------------------------------------------------- |
+| `playbook-setup-podman.yml`                                  | Create all containers (podpg-cls1-pg1–podpg-cls1-pg4) | Phase 1 — runs before cluster install                          |
+| `playbook-install-pg-cluster.yml`                            | Install primary cluster                               | Phase 2a — podpg-cls1-pg1, podpg-cls1-pg2, podpg-cls1-pg3 only |
+| `playbook-install-standby-cluster.yml`                       | Install standby cluster                               | Phase 2b — podpg-cls1-pg4 only                                 |
+| `playbook-cleanup.yml`                                       | Teardown all containers + volumes                     | Uses podman commands                                           |
+| `roles/podman_infrastructure/`                               | Podman container orchestration role                   | podpg-cls1-pg1–podpg-cls1-pg4 definitions                      |
+| `roles/podman_infrastructure/defaults/main.yml`              | Container definitions (network, ports, volumes)       | All 4 nodes                                                    |
+| `roles/podman_infrastructure/tasks/custom/pg_containers.yml` | Create all pg containers                              | Podman-specific syntax                                         |
+| `roles/pg_cluster/templates/patroni.yml.j2`                  | Patroni config (with standby_cluster block)           | Conditional for podpg-cls1-pg4                                 |
+| `roles/pg_cluster/templates/etcd.env.j2`                     | etcd config (single-node for podpg-cls1-pg4)          | Conditional bootstrap                                          |
 
 ### Testing Results
 
@@ -2723,14 +2723,14 @@ When podpg-cls1-pg1 & podpg-cls1-pg2 stop → etcd still has quorum → patronic
 
 **Quorum = majority = floor(n/2) + 1**
 
-| Nodes | Quorum | Can Lose | Multi-Region Viable? |
-|-------|--------|----------|----------------------|
-| 1     | 1      | 0        | ❌ No (SPOF) |
-| 2     | 2      | 0        | ❌ No (need both) |
-| **3** | **2**  | **1**    | ⚠️ Only if distributed |
+| Nodes | Quorum | Can Lose | Multi-Region Viable?     |
+| ----- | ------ | -------- | ------------------------ |
+| 1     | 1      | 0        | ❌ No (SPOF)              |
+| 2     | 2      | 0        | ❌ No (need both)         |
+| **3** | **2**  | **1**    | ⚠️ Only if distributed   |
 | 4     | 3      | 1        | ⚠️ Even numbers wasteful |
-| 5     | 3      | 2        | ✅ Recommended |
-| 7     | 4      | 3        | ✅ Enterprise HA |
+| 5     | 3      | 2        | ✅ Recommended            |
+| 7     | 4      | 3        | ✅ Enterprise HA          |
 
 **Key Rule**: Even number of nodes = wasted resources (no better fault tolerance than n-1)
 
@@ -2791,12 +2791,12 @@ Can tolerate 1 entire region down AND 1 more node elsewhere ✅
 
 etcd and Consul are consensus-based and sensitive to network latency:
 
-| Latency | Impact | Viable? |
-|---------|--------|---------|
-| < 10ms  | Excellent | ✅ Same data center |
-| 10-50ms | Good | ✅ Same region |
-| 50-100ms | Acceptable | ⚠️ Monitor |
-| > 100ms | Poor | ❌ Risk of split-brain |
+| Latency  | Impact     | Viable?               |
+| -------- | ---------- | --------------------- |
+| < 10ms   | Excellent  | ✅ Same data center    |
+| 10-50ms  | Good       | ✅ Same region         |
+| 50-100ms | Acceptable | ⚠️ Monitor            |
+| > 100ms  | Poor       | ❌ Risk of split-brain |
 
 **Recommendation**:
 - India ↔ US East: ~250ms (may cause slowness)
@@ -2904,14 +2904,14 @@ ping etcd5  # India ↔ EU
 
 ### Summary: Multi-Region DCS for Production DR
 
-| Factor | Lab Setup | Production Setup |
-|--------|-----------|------------------|
-| DCS Location | Co-located with PG | Separate nodes |
-| DCS Nodes | 3 (on podpg-cls1-pg1, podpg-cls1-pg2, podpg-cls1-pg3) | 5+ across regions |
-| Quorum Resilience | Fails when 2 PG nodes down | Survives PG failures |
-| DR Test Works | No (need workaround) | Yes (complete test) |
-| Region Failure | Cluster unavailable | Cluster available |
-| Setup Complexity | Simple (lab) | Complex (prod) |
+| Factor            | Lab Setup                                             | Production Setup     |
+| ----------------- | ----------------------------------------------------- | -------------------- |
+| DCS Location      | Co-located with PG                                    | Separate nodes       |
+| DCS Nodes         | 3 (on podpg-cls1-pg1, podpg-cls1-pg2, podpg-cls1-pg3) | 5+ across regions    |
+| Quorum Resilience | Fails when 2 PG nodes down                            | Survives PG failures |
+| DR Test Works     | No (need workaround)                                  | Yes (complete test)  |
+| Region Failure    | Cluster unavailable                                   | Cluster available    |
+| Setup Complexity  | Simple (lab)                                          | Complex (prod)       |
 
 ---
 

@@ -29,21 +29,21 @@ This playbook:
 
 ## What Changed from the Ubuntu Version
 
-| Area | Ubuntu (`playbook-install-pg-standalone-docker`) | CentOS Stream 9 (this playbook) |
-|------|------------------------------------------------|----------------------------------|
-| Base image | `ubuntu:24.04` | `quay.io/centos/centos:stream9` |
-| Package manager | `apt` | `dnf` (`ansible.builtin.dnf`) |
-| PGDG source | `apt.postgresql.org` apt repo + GPG key | `pgdg-redhat-repo-latest.noarch.rpm`; built-in `postgresql` AppStream module disabled |
-| Package names | `postgresql-18`, `postgresql-server-dev-18`, `postgresql-18-cron` … | `postgresql16-server`, `postgresql16`, `pg_cron_16` … |
-| Binaries | `/usr/lib/postgresql/<ver>/bin` | `/usr/pgsql-<ver>/bin` |
-| Data directory | `/var/lib/postgresql/<ver>/main` | `/var/lib/pgsql/<ver>/data` |
-| postgres home | `/var/lib/postgresql` | `/var/lib/pgsql` |
-| Locale | `locale-gen` / `update-locale` | `glibc-langpack-en` (C.UTF-8 is built in) |
-| Default cluster | `pg_dropcluster` of the packaged `main` cluster | Not applicable (RPMs do not create a cluster) |
-| Socket dir | Created by package | Created + recreated at boot via `tmpfiles.d` |
-| SSH service | `ssh` | `sshd` |
-| Image name | `pg-standalone-node:latest` | `pg-standalone-node-centos:latest` |
-| Volume prefixes | `pg-standalone-*` | `pg-standalone-rhel-*` (so the two never share data) |
+| Area            | Ubuntu (`playbook-install-pg-standalone-docker`)                    | CentOS Stream 9 (this playbook)                                                       |
+| --------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Base image      | `ubuntu:24.04`                                                      | `quay.io/centos/centos:stream9`                                                       |
+| Package manager | `apt`                                                               | `dnf` (`ansible.builtin.dnf`)                                                         |
+| PGDG source     | `apt.postgresql.org` apt repo + GPG key                             | `pgdg-redhat-repo-latest.noarch.rpm`; built-in `postgresql` AppStream module disabled |
+| Package names   | `postgresql-18`, `postgresql-server-dev-18`, `postgresql-18-cron` … | `postgresql16-server`, `postgresql16`, `pg_cron_16` …                                 |
+| Binaries        | `/usr/lib/postgresql/<ver>/bin`                                     | `/usr/pgsql-<ver>/bin`                                                                |
+| Data directory  | `/var/lib/postgresql/<ver>/main`                                    | `/var/lib/pgsql/<ver>/data`                                                           |
+| postgres home   | `/var/lib/postgresql`                                               | `/var/lib/pgsql`                                                                      |
+| Locale          | `locale-gen` / `update-locale`                                      | `glibc-langpack-en` (C.UTF-8 is built in)                                             |
+| Default cluster | `pg_dropcluster` of the packaged `main` cluster                     | Not applicable (RPMs do not create a cluster)                                         |
+| Socket dir      | Created by package                                                  | Created + recreated at boot via `tmpfiles.d`                                          |
+| SSH service     | `ssh`                                                               | `sshd`                                                                                |
+| Image name      | `pg-standalone-node:latest`                                         | `pg-standalone-node-centos:latest`                                                    |
+| Volume prefixes | `pg-standalone-*`                                                   | `pg-standalone-rhel-*` (so the two never share data)                                  |
 
 Packages dropped from the Ubuntu list because they have no default CentOS Stream 9
 package: `lsb-release`, `tldr` (EPEL), `pg-permissions` (PGDG name not verified).
@@ -158,8 +158,8 @@ mounted volumes. An existing data directory is kept on re-runs. Only
 
 Access services via `docker exec <container_name>`:
 
-| Service | Port | Notes |
-|---------|------|-------|
+| Service    | Port | Notes         |
+| ---------- | ---- | ------------- |
 | PostgreSQL | 5432 | Main database |
 
 ## Connect from Mac Host

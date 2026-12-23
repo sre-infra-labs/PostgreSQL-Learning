@@ -168,7 +168,7 @@ This setup uses **Docker** on macOS with a shared `lab-network` for all containe
 ## Build docker image to use in the cluster
 
 ```bash
-cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd/
+cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd-ubuntu/
 
 # Stop and Remove Existing Containers
 docker stop docpg-cls1-pg4 docpg-cls1-pg5 docpg-cls1-pg6 docpg-cls1-pg1 docpg-cls1-pg2 docpg-cls1-pg3 2>/dev/null || true
@@ -180,7 +180,7 @@ docker rm docpg-cls1-pg4 docpg-cls1-pg5 docpg-cls1-pg6 docpg-cls1-pg1 docpg-cls1
 docker rmi pg_ubuntu_image:latest
 
 # Rebuild the Image
-cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd/
+cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd-ubuntu/
 docker build --no-cache -t pg_ubuntu_image:latest -f Dockerfile .
 
 # Verify the Image Was Built
@@ -196,7 +196,7 @@ grep -n "image:" playbook-setup-primary-cluster-containers.yml playbook-setup-st
 This will create patroni based `primary cluster` with `write copy`.
 
 ```bash
-cd ~/Documents/Github/Personal/PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd
+cd ~/Documents/Github/Personal/PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd-ubuntu
 
 # docker stop docpg-cls1-pg6 docpg-cls1-pg5 docpg-cls1-pg4
 # docker rm docpg-cls1-pg6 docpg-cls1-pg5 docpg-cls1-pg4
@@ -238,7 +238,7 @@ docker exec docpg-cls1-pg1 sudo -u postgres psql -c "select version();"
 This will create patroni based `standby cluster` that receives streaming replication from primary cluster, and can be promoted to primary if needed.
 
 ```bash
-cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd/
+cd PostgreSQL-Learning/playbook-install-pg-cluster-docker-etcd-ubuntu/
 
 # Phase 0: Validate ansible hosts
 ansible-inventory -i hosts.yml --graph
@@ -284,12 +284,12 @@ and `playbook-install-standby-cluster.yml` install them. No extra variables are 
 
 ### What is installed
 
-| Item | Path (on every node) | Purpose |
-|------|----------------------|---------|
-| Guard script | `/usr/local/bin/patroni_multidc_guard.sh` | Decides whether Patroni may start |
-| systemd drop-in | `/etc/systemd/system/patroni.service.d/multidc-guard.conf` | Runs the guard as `ExecStartPre` of `patroni.service` |
-| Node list | `{{ postgresql_data_dir }}/multicluster-nodes.json` | Nodes of each DC group (`primary_cluster`, `standby_cluster`), rendered from `hosts.yml` |
-| Guard log | `/var/log/postgresql/multidc-guard.log` | One line per decision (`OK:` or `BLOCK:`) |
+| Item            | Path (on every node)                                       | Purpose                                                                                  |
+| --------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Guard script    | `/usr/local/bin/patroni_multidc_guard.sh`                  | Decides whether Patroni may start                                                        |
+| systemd drop-in | `/etc/systemd/system/patroni.service.d/multidc-guard.conf` | Runs the guard as `ExecStartPre` of `patroni.service`                                    |
+| Node list       | `{{ postgresql_data_dir }}/multicluster-nodes.json`        | Nodes of each DC group (`primary_cluster`, `standby_cluster`), rendered from `hosts.yml` |
+| Guard log       | `/var/log/postgresql/multidc-guard.log`                    | One line per decision (`OK:` or `BLOCK:`)                                                |
 
 The node list is written only after the data directory is initialised (`PG_VERSION` exists), so a first bootstrap is not affected.
 
@@ -1281,7 +1281,7 @@ docker exec docpg-cls1-pg1 etcdctl \
 ## Common Ansible Operations
 
 ```bash
-cd playbook-install-pg-cluster-docker-etcd/
+cd playbook-install-pg-cluster-docker-etcd-ubuntu/
 
 # Full cluster install (Phase 1 + Phase 2)
 ansible-playbook -i hosts.yml playbook-setup-primary-cluster-containers.yml

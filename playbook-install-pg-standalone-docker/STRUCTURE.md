@@ -65,56 +65,56 @@ playbook-install-pg-standalone-docker/
 
 ### Root Files
 
-| File | Purpose |
-|------|---------|
-| `README.md` | Quick start, setup instructions, troubleshooting |
-| `STRUCTURE.md` | This file — documentation of directory structure |
-| `ansible.cfg` | Ansible settings: inventory, plugins, logging |
-| `site.yml` | Master playbook that runs both Phase 1 and Phase 2 |
-| `hosts.yml` | Inventory file; defines 'standalone' host group and network config |
-| `vault-pass` | Password file for Ansible Vault (change for production) |
-| `Dockerfile` | Container image definition (Ubuntu 24.04 with systemd) |
+| File           | Purpose                                                            |
+| -------------- | ------------------------------------------------------------------ |
+| `README.md`    | Quick start, setup instructions, troubleshooting                   |
+| `STRUCTURE.md` | This file — documentation of directory structure                   |
+| `ansible.cfg`  | Ansible settings: inventory, plugins, logging                      |
+| `site.yml`     | Master playbook that runs both Phase 1 and Phase 2                 |
+| `hosts.yml`    | Inventory file; defines 'standalone' host group and network config |
+| `vault-pass`   | Password file for Ansible Vault (change for production)            |
+| `Dockerfile`   | Container image definition (Ubuntu 24.04 with systemd)             |
 
 ### Playbooks
 
-| Playbook | Purpose |
-|----------|---------|
-| `playbook-setup-docker.yml` | Phase 1: Create Docker network, build image, launch container |
-| `playbook-install-pg-standalone.yml` | Phase 2: Install PostgreSQL, extensions, and pgBackRest |
-| `playbook-cleanup.yml` | Teardown: Stop and remove containers and volumes |
+| Playbook                             | Purpose                                                       |
+| ------------------------------------ | ------------------------------------------------------------- |
+| `playbook-setup-docker.yml`          | Phase 1: Create Docker network, build image, launch container |
+| `playbook-install-pg-standalone.yml` | Phase 2: Install PostgreSQL, extensions, and pgBackRest       |
+| `playbook-cleanup.yml`               | Teardown: Stop and remove containers and volumes              |
 
 ### Configuration
 
-| File | Purpose |
-|------|---------|
-| `vars/dba_vars.yml` | PostgreSQL version, port, database names, users, hardware allocation |
-| `sensitive-values-sample` | Template showing structure of vault secrets |
-| `sensitive-values` | ENCRYPTED vault file (created from sample, git-ignored) |
+| File                      | Purpose                                                              |
+| ------------------------- | -------------------------------------------------------------------- |
+| `vars/dba_vars.yml`       | PostgreSQL version, port, database names, users, hardware allocation |
+| `sensitive-values-sample` | Template showing structure of vault secrets                          |
+| `sensitive-values`        | ENCRYPTED vault file (created from sample, git-ignored)              |
 
 ### docker_infrastructure Role
 
 Sets up Docker network, builds container image, creates standalone container.
 
-| Task | Purpose |
-|------|---------|
-| `network.yml` | Verify Docker network exists (must be created manually on Mac) |
-| `build_image.yml` | Build `pg-standalone-node:latest` image from Dockerfile |
-| `pg_containers.yml` | Create Docker container, volumes, and attach to network |
+| Task                | Purpose                                                        |
+| ------------------- | -------------------------------------------------------------- |
+| `network.yml`       | Verify Docker network exists (must be created manually on Mac) |
+| `build_image.yml`   | Build `pg-standalone-node:latest` image from Dockerfile        |
+| `pg_containers.yml` | Create Docker container, volumes, and attach to network        |
 
 ### pg_standalone Role
 
 Installs and configures PostgreSQL inside the container.
 
-| Task | Purpose |
-|------|---------|
-| `prechecks.yml` | Ansible version check, reinit cleanup (if needed) |
-| `repository.yml` | Setup PGDG apt repository for PostgreSQL packages |
-| `packages.yml` | Install system packages and PostgreSQL |
-| `container_env.yml` | Set PostgreSQL env vars in /etc/environment, .bashrc, etc. |
-| `pgpass.yml` | Create .pgpass files for passwordless authentication |
-| `postgresql.yml` | Initialize PostgreSQL data dir, start service, set superuser password |
-| `pgbackrest.yml` | Configure pgBackRest, create stanza for backups |
-| `user.yml` | Create application database and read-write/read-only users |
+| Task                | Purpose                                                               |
+| ------------------- | --------------------------------------------------------------------- |
+| `prechecks.yml`     | Ansible version check, reinit cleanup (if needed)                     |
+| `repository.yml`    | Setup PGDG apt repository for PostgreSQL packages                     |
+| `packages.yml`      | Install system packages and PostgreSQL                                |
+| `container_env.yml` | Set PostgreSQL env vars in /etc/environment, .bashrc, etc.            |
+| `pgpass.yml`        | Create .pgpass files for passwordless authentication                  |
+| `postgresql.yml`    | Initialize PostgreSQL data dir, start service, set superuser password |
+| `pgbackrest.yml`    | Configure pgBackRest, create stanza for backups                       |
+| `user.yml`          | Create application database and read-write/read-only users            |
 
 ## Key Variables
 
@@ -148,17 +148,17 @@ PGBACKREST_REPO1_PATH: "/var/lib/pgbackrest"  # Backup repository path
 
 ## Comparison with Cluster Playbook
 
-| Aspect | Cluster | Standalone |
-|--------|---------|-----------|
-| Nodes | 3+ nodes (primary + replicas) | 1 node |
-| HA Manager | Patroni + etcd | None (standalone) |
-| Replication | Yes (streaming) | No |
-| Failover | Automatic (VIP) | Manual (restart) |
-| Reverse Proxy | HAProxy + Keepalived | None |
-| Network | 172.18.0.0/16 | 172.19.0.0/16 |
-| Image | `pg-cluster-node:latest` | `pg-standalone-node:latest` |
-| Containers | Multiple (pg1, pg2, pg3, ...) | Single (docpg-standalone) |
-| Complexity | High (12+ custom tasks) | Medium (10 custom tasks) |
+| Aspect        | Cluster                       | Standalone                  |
+| ------------- | ----------------------------- | --------------------------- |
+| Nodes         | 3+ nodes (primary + replicas) | 1 node                      |
+| HA Manager    | Patroni + etcd                | None (standalone)           |
+| Replication   | Yes (streaming)               | No                          |
+| Failover      | Automatic (VIP)               | Manual (restart)            |
+| Reverse Proxy | HAProxy + Keepalived          | None                        |
+| Network       | 172.18.0.0/16                 | 172.19.0.0/16               |
+| Image         | `pg-cluster-node:latest`      | `pg-standalone-node:latest` |
+| Containers    | Multiple (pg1, pg2, pg3, ...) | Single (docpg-standalone)   |
+| Complexity    | High (12+ custom tasks)       | Medium (10 custom tasks)    |
 
 **Both** use pgBackRest and follow the same Ansible patterns. The standalone
 playbook does not install Patroni, etcd, pgBouncer, or pg_exporter.

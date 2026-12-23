@@ -63,12 +63,12 @@ Patroni cluster name  — podpg-cls3
 pgbackrest stanza     — podpg-cls3
 pgbackrest backup     — bind mount of /stale-storage/share-stalestorage/pgbackrest_backups_cls3 → /mnt/pgbackrest-repo inside each container
 
-| Container        | IP           | SSH (host) | PG (host) | Patroni (host) |
-|------------------|--------------|------------|-----------|----------------|
-| podpg-cls3-pg1   | 172.18.0.21  | 2231       | 5441      | 8021           |
-| podpg-cls3-pg2   | 172.18.0.22  | 2232       | 5442      | 8022           |
-| podpg-cls3-pg3   | 172.18.0.23  | 2233       | 5443      | 8023           |
-| podpg-cls3-pg4   | 172.18.0.24  | 2234       | 5444      | 8024           |
+| Container      | IP          | SSH (host) | PG (host) | Patroni (host) |
+| -------------- | ----------- | ---------- | --------- | -------------- |
+| podpg-cls3-pg1 | 172.18.0.21 | 2231       | 5441      | 8021           |
+| podpg-cls3-pg2 | 172.18.0.22 | 2232       | 5442      | 8022           |
+| podpg-cls3-pg3 | 172.18.0.23 | 2233       | 5443      | 8023           |
+| podpg-cls3-pg4 | 172.18.0.24 | 2234       | 5444      | 8024           |
 
 ## Tools
 - postgresql 19 (PGDG apt) — [Official installation guide](https://www.postgresql.org/download/linux/ubuntu/)
@@ -1361,16 +1361,16 @@ journalctl -u patroni -f
 
 Repeat the same steps as podpg-cls3-pg2 with these substitutions:
 
-| Item | pg2 value | pg3 value |
-|------|-----------|-----------|
-| Container name | podpg-cls3-pg2 | podpg-cls3-pg3 |
-| IP | 172.18.0.22 | 172.18.0.23 |
-| Volume names | pg-cls3-data-pg2, pg-cls3-logs-pg2 | pg-cls3-data-pg3, pg-cls3-logs-pg3 |
-| ETCD_NAME | podpg-cls3-pg2 | podpg-cls3-pg3 |
-| ETCD_ADVERTISE_CLIENT_URLS | http://172.18.0.22:2379 | http://172.18.0.23:2379 |
-| ETCD_INITIAL_ADVERTISE_PEER_URLS | http://172.18.0.22:2380 | http://172.18.0.23:2380 |
-| ETCD_INITIAL_CLUSTER | pg1+pg2 | pg1+pg2+pg3 |
-| /etc/hosts skips | pg2 entry | pg3 entry |
+| Item                             | pg2 value                          | pg3 value                          |
+| -------------------------------- | ---------------------------------- | ---------------------------------- |
+| Container name                   | podpg-cls3-pg2                     | podpg-cls3-pg3                     |
+| IP                               | 172.18.0.22                        | 172.18.0.23                        |
+| Volume names                     | pg-cls3-data-pg2, pg-cls3-logs-pg2 | pg-cls3-data-pg3, pg-cls3-logs-pg3 |
+| ETCD_NAME                        | podpg-cls3-pg2                     | podpg-cls3-pg3                     |
+| ETCD_ADVERTISE_CLIENT_URLS       | http://172.18.0.22:2379            | http://172.18.0.23:2379            |
+| ETCD_INITIAL_ADVERTISE_PEER_URLS | http://172.18.0.22:2380            | http://172.18.0.23:2380            |
+| ETCD_INITIAL_CLUSTER             | pg1+pg2                            | pg1+pg2+pg3                        |
+| /etc/hosts skips                 | pg2 entry                          | pg3 entry                          |
 
 **Add pg3 member to etcd on pg1 before starting etcd on pg3:**
 
@@ -1458,13 +1458,13 @@ systemctl restart patroni
 
 ## Key Differences from pg2/pg3
 
-| Feature                  | pg2 / pg3 (primary-cluster replicas) | pg4 (standby cluster)              |
-|--------------------------|--------------------------------------|------------------------------------|
-| etcd                     | Shared 3-node cluster (pg1+pg2+pg3)  | Own single-node etcd on pg4        |
-| Patroni scope            | podpg-cls3                           | podpg-cls3 (same — enables failback)|
-| Streams from             | Primary cluster leader               | Primary cluster leader (172.18.0.21)|
-| `standby_cluster` block  | Not set                              | Set — host: 172.18.0.21, port: 5432|
-| Write queries            | Via leader only                      | Read-only until promoted           |
+| Feature                 | pg2 / pg3 (primary-cluster replicas) | pg4 (standby cluster)                |
+| ----------------------- | ------------------------------------ | ------------------------------------ |
+| etcd                    | Shared 3-node cluster (pg1+pg2+pg3)  | Own single-node etcd on pg4          |
+| Patroni scope           | podpg-cls3                           | podpg-cls3 (same — enables failback) |
+| Streams from            | Primary cluster leader               | Primary cluster leader (172.18.0.21) |
+| `standby_cluster` block | Not set                              | Set — host: 172.18.0.21, port: 5432  |
+| Write queries           | Via leader only                      | Read-only until promoted             |
 
 ---
 

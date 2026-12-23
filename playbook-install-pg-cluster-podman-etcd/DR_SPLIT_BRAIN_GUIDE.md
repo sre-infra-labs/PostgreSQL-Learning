@@ -61,12 +61,12 @@ At this point:
 
 ### Topology reference (post-split-brain)
 
-| Node | Role | Timeline | IP | Status |
-|------|------|----------|----|--------|
-| podpg-cls1-pg4 | **Authoritative New Primary** | TL3 | 172.18.0.14 | ✅ Keep |
-| podpg-cls1-pg2 | **Stale Leader** (must be demoted) | TL4 | 172.18.0.12 | ⚠ Fence |
-| podpg-cls1-pg1 | Stale Replica | TL4 | 172.18.0.11 | ⚠ Rewind |
-| podpg-cls1-pg3 | Stale Replica | TL4 | 172.18.0.13 | ⚠ Rewind |
+| Node           | Role                               | Timeline | IP          | Status   |
+| -------------- | ---------------------------------- | -------- | ----------- | -------- |
+| podpg-cls1-pg4 | **Authoritative New Primary**      | TL3      | 172.18.0.14 | ✅ Keep   |
+| podpg-cls1-pg2 | **Stale Leader** (must be demoted) | TL4      | 172.18.0.12 | ⚠ Fence  |
+| podpg-cls1-pg1 | Stale Replica                      | TL4      | 172.18.0.11 | ⚠ Rewind |
+| podpg-cls1-pg3 | Stale Replica                      | TL4      | 172.18.0.13 | ⚠ Rewind |
 
 ---
 
@@ -197,11 +197,11 @@ is_in_recovery=false tl=4 lsn=0/7007D60    ← pg2: stale leader, TL4 (HIGHER th
 
 **Interpretation table:**
 
-| Scenario | What happened | Method |
-|---|---|---|
-| pg4 TL > stale TL | pg1/pg2/pg3 stayed down while pg4 ran ahead | `pg_rewind` ✅ |
-| pg4 TL = stale TL | Both promoted independently | `pg_rewind` ✅, fallback reinit |
-| **pg4 TL < stale TL** | **Old primary promoted itself after pg4 — true split brain** | **`pg_rewind` still works** ✅ |
+| Scenario              | What happened                                                | Method                         |
+| --------------------- | ------------------------------------------------------------ | ------------------------------ |
+| pg4 TL > stale TL     | pg1/pg2/pg3 stayed down while pg4 ran ahead                  | `pg_rewind` ✅                  |
+| pg4 TL = stale TL     | Both promoted independently                                  | `pg_rewind` ✅, fallback reinit |
+| **pg4 TL < stale TL** | **Old primary promoted itself after pg4 — true split brain** | **`pg_rewind` still works** ✅  |
 
 > **Lesson from 2026-06-09:** `pg_rewind` worked correctly even though the stale side (TL4)
 > had a *higher* timeline than the new primary (TL3). pg_rewind found the common fork point on
@@ -596,11 +596,11 @@ pg4's checkpoint is ahead of the fork point where the rogue `00000004.history` b
 
 The three root causes stack on each other:
 
-| Cause | Effect |
-|---|---|
-| `standby_cluster:` in `bootstrap.dcs` of `/etc/patroni/patroni.yml` | Patroni starts as secondary → never acquires leader lock |
-| `standby.signal` in data dir (created by Patroni in replica mode) | PostgreSQL starts in standby mode instead of primary mode |
-| Local `pg_wal/00000004.history` still present | PostgreSQL resolves `latest` timeline as TL4, which is past pg4's checkpoint on TL3 → FATAL |
+| Cause                                                               | Effect                                                                                      |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `standby_cluster:` in `bootstrap.dcs` of `/etc/patroni/patroni.yml` | Patroni starts as secondary → never acquires leader lock                                    |
+| `standby.signal` in data dir (created by Patroni in replica mode)   | PostgreSQL starts in standby mode instead of primary mode                                   |
+| Local `pg_wal/00000004.history` still present                       | PostgreSQL resolves `latest` timeline as TL4, which is past pg4's checkpoint on TL3 → FATAL |
 
 **Diagnose:**
 
@@ -757,10 +757,10 @@ podman exec podpg-cls1-pg2 psql -U postgres -c \
 When the split brain is resolved using `pg_rewind`, two sets of rogue timeline history files
 **always** exist and **always** cause `start failed` unless manually removed:
 
-| Location | File | Why it exists |
-|---|---|---|
+| Location                     | File               | Why it exists                                 |
+| ---------------------------- | ------------------ | --------------------------------------------- |
 | pgbackrest archive (`18-5/`) | `00000004.history` | Old primary pushed it when it promoted to TL4 |
-| Each node's `pg_wal/` dir | `00000004.history` | Local file from when node ran as TL4 primary |
+| Each node's `pg_wal/` dir    | `00000004.history` | Local file from when node ran as TL4 primary  |
 
 `pg_rewind` does **not** clean up these files. After every split brain resolution via
 `pg_rewind`, Step 7 (history file cleanup) is mandatory.
