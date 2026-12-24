@@ -1,0 +1,61 @@
+---
+- name: Begin pg_cluster/custom/firewall.yml (ufw)
+  ansible.builtin.debug:
+    msg: "Configuring ufw: cluster subnet {{ firewall_cluster_subnet }} full access, service ports open to {{ firewall_admin_subnets | join(', ') }}"
+
+- name: Install ufw
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  register: _ufw_install
+  until: _ufw_install is success
+  retries: 1
+  delay: 2
+  environment: "{{ proxy_env | default({}) }}"
+
+# Allow rules go in before the firewall is enabled, so SSH access is never cut off.
+- name: Allow all traffic from cluster subnet (etcd, Patroni, replication, VRRP)
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ firewall_cluster_subnet }}"
+    comment: "pg cluster internal"
+
+- name: Allow service ports from each admin subnet
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ item[0] }}"
+    port: "{{ item[1].port | string }}"
+    proto: tcp
+    comment: "{{ item[1].name }}"
+  loop: "{{ firewall_admin_subnets | product(firewall_admin_tcp_ports) | list }}"
+  loop_control:
+    label: "{{ item[0] }} {{ item[1].name }}/{{ item[1].port }}"
+
+- name: Set ufw default policy - deny incoming
+  community.general.ufw:
+    direction: incoming
+    policy: deny
+
+- name: Set ufw default policy - allow outgoing
+  community.general.ufw:
+    direction: outgoing
+    policy: allow
+
+- name: Enable ufw
+  community.general.ufw:
+    state: enabled
+
+- name: Show ufw status
+  ansible.builtin.command: ufw status verbose
+  register: _ufw_status
+  changed_when: false
+
+- name: Display ufw status
+  ansible.builtin.debug:
+    var: _ufw_status.stdout_lines
+
+- name: End pg_cluster/custom/firewall.yml (ufw)
+  ansible.builtin.debug:
+    msg: "Firewall configuration complete"

@@ -1,0 +1,63 @@
+---
+- name: Begin pg_cluster/custom/firewall.yml (firewalld)
+  ansible.builtin.debug:
+    msg: "Configuring firewalld: cluster subnet {{ firewall_cluster_subnet }} trusted, service ports open to {{ firewall_admin_subnets | join(', ') }}"
+
+- name: Install firewalld
+  ansible.builtin.dnf:
+    name: firewalld
+    state: present
+  register: _firewalld_install
+  until: _firewalld_install is success
+  retries: 1
+  delay: 2
+  environment: "{{ proxy_env | default({}) }}"
+
+- name: Enable and start firewalld
+  ansible.builtin.systemd:
+    name: firewalld
+    state: started
+    enabled: true
+
+# Drop the default public-zone SSH service so SSH is governed only by the rules below.
+- name: Remove default ssh service from public zone
+  ansible.posix.firewalld:
+    service: ssh
+    zone: public
+    state: disabled
+    permanent: true
+    immediate: true
+
+# Cluster subnet: trusted zone accepts everything from these sources.
+- name: Add cluster subnet to trusted zone
+  ansible.posix.firewalld:
+    source: "{{ firewall_cluster_subnet }}"
+    zone: trusted
+    state: enabled
+    permanent: true
+    immediate: true
+
+# Service ports, opened per source via rich rules.
+- name: Allow service ports from each admin subnet
+  ansible.posix.firewalld:
+    rich_rule: "rule family=ipv4 source address={{ item[0] }} port port={{ item[1].port | string }} protocol=tcp accept"
+    zone: public
+    state: enabled
+    permanent: true
+    immediate: true
+  loop: "{{ firewall_admin_subnets | product(firewall_admin_tcp_ports) | list }}"
+  loop_control:
+    label: "{{ item[0] }} {{ item[1].name }}/{{ item[1].port }}"
+
+- name: Show firewalld status
+  ansible.builtin.command: firewall-cmd --list-all --zone=public
+  register: _fw_status
+  changed_when: false
+
+- name: Display firewalld public zone
+  ansible.builtin.debug:
+    var: _fw_status.stdout_lines
+
+- name: End pg_cluster/custom/firewall.yml (firewalld)
+  ansible.builtin.debug:
+    msg: "Firewall configuration complete"

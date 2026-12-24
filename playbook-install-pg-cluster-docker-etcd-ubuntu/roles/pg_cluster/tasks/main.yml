@@ -44,6 +44,13 @@
       tags: network_connectivity
   tags: network_connectivity
 
+- name: Configure host firewall (ufw)
+  include_tasks:
+    file: custom/firewall.yml
+    apply:
+      tags: firewall
+  tags: firewall
+
 - name: Configure .pgpass
   include_tasks:
     file: custom/pgpass.yml

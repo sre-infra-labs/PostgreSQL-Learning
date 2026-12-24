@@ -1,0 +1,26 @@
+---
+# -------------------------------------------------------------------
+# Host firewall (ufw) inside every pg container
+# -------------------------------------------------------------------
+# Cluster subnet: full trust. etcd, Patroni, replication, pgBouncer->PG and
+# keepalived VRRP all run here, and VRRP cannot be matched by port.
+firewall_cluster_subnet: "{{ docker_network_subnet | default('172.18.0.0/16') }}"
+
+# Service sources: the service ports listed below are opened to each of these networks.
+firewall_admin_subnets:
+  - "192.168.0.0/16"
+  - "172.18.0.0/16"
+
+# TCP ports reachable from each network in firewall_admin_subnets
+firewall_admin_tcp_ports:
+  - { port: 22,                            name: ssh }
+  - { port: "{{ postgresql_port }}",       name: postgresql }
+  - { port: "{{ pgbouncer_listen_port }}", name: pgbouncer }
+  - { port: "{{ haproxy_write_port }}",    name: haproxy-write }
+  - { port: "{{ haproxy_read_port }}",     name: haproxy-read }
+  - { port: "{{ haproxy_stats_port }}",    name: haproxy-stats }
+  - { port: "{{ patroni_restapi_port }}",  name: patroni-rest }
+  - { port: 9194,                          name: pg-exporter }
+
+# etcd client/peer ports (2379/2380) are intentionally NOT listed above:
+# they are reachable only from firewall_cluster_subnet.
