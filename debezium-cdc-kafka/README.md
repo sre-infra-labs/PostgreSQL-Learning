@@ -713,7 +713,7 @@ localhost : ok=35 changed=15 unreachable=0 failed=0
 ## File Structure
 
 ```
-Debezium-CDC-Kafka/
+debezium-cdc-kafka/
 ├── README.md                      # This file
 ├── ansible.cfg                    # Ansible configuration
 ├── hosts.yml                      # Inventory (local containers)

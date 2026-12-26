@@ -142,7 +142,7 @@ sudo subscription-manager repos --enable codeready-builder-for-rhel-${EL_VER}-$(
 sudo dnf install -y \
   https://dl.fedoraproject.org/pub/epel/epel-release-latest-${EL_VER}.noarch.rpm
 
-# libssh2 for pgBackRest: see Setup-Configuration/config-steps/09-pgbackrest.md (section 9.2)
+# libssh2 for pgBackRest: see setup-configuration/config-steps/09-pgbackrest.md (section 9.2)
 
 # Install PostgreSQL 18 server and common extensions
 sudo dnf install -y postgresql18-server postgresql18 postgresql18-contrib postgresql18-libs
@@ -276,7 +276,7 @@ sudo systemctl status postgresql-18
 
 ## 7. Install and configure pgbackrest on sqlred
 
-pgBackRest setup for this server (repo method, SSH and SMB configuration, key exchange, stanza creation, first backup) is in [09-pgbackrest.md](../Setup-Configuration/config-steps/09-pgbackrest.md). Use method 2 (SMB) or method 3 (SSH) as described there; this runbook uses the stanza `sqlred`.
+pgBackRest setup for this server (repo method, SSH and SMB configuration, key exchange, stanza creation, first backup) is in [09-pgbackrest.md](../setup-configuration/config-steps/09-pgbackrest.md). Use method 2 (SMB) or method 3 (SSH) as described there; this runbook uses the stanza `sqlred`.
 
 After that, continue with section 10.
 
@@ -353,7 +353,7 @@ python3 -c "import psycopg; print(psycopg.__version__)"
 
 ## 3. Install postgres_exporter
 
-> **Note**: pgbackrest is installed and configured on the primary as described in [09-pgbackrest.md](../Setup-Configuration/config-steps/09-pgbackrest.md) (section 7 of this runbook). Replicas follow section 9.14 of that document.
+> **Note**: pgbackrest is installed and configured on the primary as described in [09-pgbackrest.md](../setup-configuration/config-steps/09-pgbackrest.md) (section 7 of this runbook). Replicas follow section 9.14 of that document.
 
 ```bash
 # Fetch the latest release tag from GitHub
@@ -569,7 +569,7 @@ sudo systemctl daemon-reload
 
 ## 7. pgbackrest
 
-See [09-pgbackrest.md](../Setup-Configuration/config-steps/09-pgbackrest.md), section 9.14 (Patroni clusters), for the `archive_command`, `restore_command`, and replica config.
+See [09-pgbackrest.md](../setup-configuration/config-steps/09-pgbackrest.md), section 9.14 (Patroni clusters), for the `archive_command`, `restore_command`, and replica config.
 
 ## 8. Configure postgres_exporter
 
@@ -843,7 +843,7 @@ sudo journalctl -u patroni -f
 
 ## 5. Configure pgbackrest on Replica
 
-See [09-pgbackrest.md](../Setup-Configuration/config-steps/09-pgbackrest.md), section 9.14 (Patroni clusters), for the replica config and SSH trust. The replica uses the same `[global]` block as the primary, with the same stanza.
+See [09-pgbackrest.md](../setup-configuration/config-steps/09-pgbackrest.md), section 9.14 (Patroni clusters), for the replica config and SSH trust. The replica uses the same `[global]` block as the primary, with the same stanza.
 
 ## 6. Verify the Replica Joined the Cluster
 

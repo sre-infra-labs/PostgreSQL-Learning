@@ -1,4 +1,4 @@
-## 11. pgBadger setup - [PostgreSQL-Learning/Setup-Configuration/pgBadger-settings.md](../../Setup-Configuration/pgBadger-settings.md)
+## 11. pgBadger setup - [PostgreSQL-Learning/setup-configuration/pgBadger-settings.md](../../setup-configuration/pgBadger-settings.md)
 
 Goal: one pgBadger environment that imports new log lines incrementally from every PostgreSQL server about once a minute, keeps one report per server, and serves the reports on `http://localhost:8000`. Adding a server means adding one line to a config file.
 

@@ -68,7 +68,7 @@ log_line_prefix = '%m [%p] %q%u@%d '
 ```
 
 # Log Analysis for pgbadger
-### Check [../Setup-Configuration/pgBadger-settings.md](../Setup-Configuration/pgBadger-settings.md)
+### Check [../setup-configuration/pgBadger-settings.md](../setup-configuration/pgBadger-settings.md)
 
 # [Install PgAudit on Ubuntu for PostgreSQL 16](https://support.kaspersky.com/kuma/2.1/252059)
 ```

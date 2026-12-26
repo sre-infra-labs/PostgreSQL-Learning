@@ -50,7 +50,7 @@ ansible --version
 python3 --version
 
 # Check vault file
-ansible-vault view ~/Documents/Github/Personal/PostgreSQL-Learning/Debezium-CDC-Kafka/sensitive-values --vault-password-file=~/Documents/Github/Personal/PostgreSQL-Learning/Debezium-CDC-Kafka/vault-pass
+ansible-vault view ~/Documents/Github/Personal/PostgreSQL-Learning/debezium-cdc-kafka/sensitive-values --vault-password-file=~/Documents/Github/Personal/PostgreSQL-Learning/debezium-cdc-kafka/vault-pass
 ```
 
 ### Step 2: Deploy Full Stack

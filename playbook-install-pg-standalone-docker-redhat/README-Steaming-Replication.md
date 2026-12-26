@@ -2,7 +2,7 @@
 
 This is a manual procedure. It does **not** change the Ansible playbooks.
 
-All pgBackRest steps (repo mount, repo path, stanza, config file, archive and restore commands, standby restore) are in [Setup-Configuration/config-steps/09-pgbackrest.md](../Setup-Configuration/config-steps/09-pgbackrest.md). This file refers to those sections and does not repeat them.
+All pgBackRest steps (repo mount, repo path, stanza, config file, archive and restore commands, standby restore) are in [setup-configuration/config-steps/09-pgbackrest.md](../setup-configuration/config-steps/09-pgbackrest.md). This file refers to those sections and does not repeat them.
 
 ## Placeholders
 

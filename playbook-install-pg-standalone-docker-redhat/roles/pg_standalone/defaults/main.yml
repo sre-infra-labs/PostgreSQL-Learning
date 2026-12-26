@@ -142,7 +142,7 @@ postgresql_parameters:
   - { option: "track_functions",               value: "all" }
 
 # -------------------------------------------------------------------
-# Logging (values from Setup-Configuration/config-steps/03-logging.md)
+# Logging (values from setup-configuration/config-steps/03-logging.md)
 # Written to conf.d/dba.conf by templates/dba.conf.j2.
 # -------------------------------------------------------------------
 postgresql_logging_parameters:

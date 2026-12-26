@@ -2,7 +2,7 @@
 -- reload cluster settings
 select pg_reload_conf();
 
--- pg_hba.conf settings can be found in [Security/users-roles.sql]
+-- pg_hba.conf settings can be found in [security/users-roles.sql]
 */
 
 select r.line_number, r.type, r.database, r.user_name,

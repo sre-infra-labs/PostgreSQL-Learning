@@ -217,7 +217,7 @@ Total 25
 
 # Disaster Recovery with pgBackRest
 
-All pgBackRest setup, backup, restore, and maintenance steps are in one place now: [09-pgbackrest.md](../Setup-Configuration/config-steps/09-pgbackrest.md).
+All pgBackRest setup, backup, restore, and maintenance steps are in one place now: [09-pgbackrest.md](../setup-configuration/config-steps/09-pgbackrest.md).
 
 
 # Using foreign data wrappers and the postgres_fdw extension

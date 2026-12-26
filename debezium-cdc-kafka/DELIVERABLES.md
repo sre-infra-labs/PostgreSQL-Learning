@@ -328,7 +328,7 @@ After completing this infrastructure:
 ## 📁 Final Directory Structure
 
 ```
-Debezium-CDC-Kafka/
+debezium-cdc-kafka/
 ├── DELIVERABLES.md              ← This file
 ├── QUICK_START.md               ← 5-minute setup
 ├── README.md                    ← Full documentation

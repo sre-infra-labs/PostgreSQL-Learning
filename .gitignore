@@ -1,24 +1,24 @@
-/Temp-Scripts/*
-/Org-Project*/*
-/Sensitive/*
-/Work/*
-/Work-*/*
-/Sql-Queries-Office/*
-/Sql-Queries-Work/*
-/Sql-Queries-Personal/*
-/Sql-Queries-Private/*
-/Sql-Queries-Volatile/*
-/Volatile/*
-/Private/*
-/Private/Private.ssmssqlproj
-/Sensitive/Sensitive.ssmssqlproj
-/Volatile/Volatile.ssmssqlproj
-/Work/Work.ssmssqlproj
-/SQLMonitor/dist/
-/SQLMonitor/dist/*
-/SQLMonitor/build/
-/SQLMonitor/build/*
-/SQLMonitor/*.spec
+/temp-scripts/*
+/org-project*/*
+/sensitive/*
+/work/*
+/work-*/*
+/sql-queries-office/*
+/sql-queries-work/*
+/sql-queries-personal/*
+/sql-queries-private/*
+/sql-queries-volatile/*
+/volatile/*
+/private/*
+/private/Private.ssmssqlproj
+/sensitive/Sensitive.ssmssqlproj
+/volatile/Volatile.ssmssqlproj
+/work/Work.ssmssqlproj
+/sqlmonitor/dist/
+/sqlmonitor/dist/*
+/sqlmonitor/build/
+/sqlmonitor/build/*
+/sqlmonitor/*.spec
 /temp-output-*
 /temp-log-*
 *.pyc
@@ -64,7 +64,7 @@ share/python-wheels/
 *.egg
 MANIFEST
 */logs/*
-*/Logs/*
+*/logs/*
 
 # PyInstaller
 #  Usually these files are written by a python script from a template

@@ -196,7 +196,7 @@ docker exec docpg-standalone psql -h 127.0.0.1 -U dba_rw dba
 
 ### pgBackRest
 
-pgBackRest setup, repository methods, stanza naming, retention, and the manual checks are documented in [09-pgbackrest.md](../Setup-Configuration/config-steps/09-pgbackrest.md). Use method 1, 2, 4, or 5 for this container, since method 3 (SSH) needs bidirectional SSH for the `postgres` user.
+pgBackRest setup, repository methods, stanza naming, retention, and the manual checks are documented in [09-pgbackrest.md](../setup-configuration/config-steps/09-pgbackrest.md). Use method 1, 2, 4, or 5 for this container, since method 3 (SSH) needs bidirectional SSH for the `postgres` user.
 
 The stanza is the container's host name (`pgbackrest_stanza_name: "{{ inventory_hostname }}"`), so each container has its own folder in the shared backup volume. Retention (`pgbackrest_repo1_retention_full`) still uses an older default of 7 and does not match the standard in `09-pgbackrest.md` (2 full, 7 diff).
 

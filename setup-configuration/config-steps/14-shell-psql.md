@@ -21,7 +21,7 @@ unset color_prompt force_color_prompt
 if [ -f ~/.bashrc ]; then . ~/.bashrc; fi
 ```
 
-Add to `~/.psqlrc` (see `Setup-Configuration/psql-prompt.sh`):
+Add to `~/.psqlrc` (see `setup-configuration/psql-prompt.sh`):
 
 ```text
 \set PROMPT1 '%[%033[96m%]%n@%[%033[95m%]%m %[%033[39m%][%`date +%H:%M:%S`] %[%033[92m%](%/) \n%[%033[1;33m%]%R%#%]%[%033[0;39m%]%] '
