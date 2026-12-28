@@ -1,12 +1,22 @@
 ---
+# Shows the Patroni cluster as patronictl's table. Uses the full path because sudo's
+# secure_path (RHEL) does not include /usr/local/bin.
 - name: Get Patroni cluster state
   ansible.builtin.shell: |
-    patronictl -c /etc/patroni/patroni.yml list
+    /usr/local/bin/patronictl -c /etc/patroni/patroni.yml list
+  args:
+    executable: /bin/bash
   become_user: postgres
   register: patronictl_output
   changed_when: false
-  ignore_errors: true
+  failed_when: false
 
-- name: Display Patroni cluster state
+- name: Display Patroni cluster state (table)
   ansible.builtin.debug:
-    var: patronictl_output.stdout_lines
+    msg: |
+      Patroni cluster state on {{ inventory_hostname }} (rc={{ patronictl_output.rc }}):
+      {{ patronictl_output.stdout }}
+      {% if patronictl_output.rc != 0 %}
+      patronictl failed:
+      {{ patronictl_output.stderr }}
+      {% endif %}

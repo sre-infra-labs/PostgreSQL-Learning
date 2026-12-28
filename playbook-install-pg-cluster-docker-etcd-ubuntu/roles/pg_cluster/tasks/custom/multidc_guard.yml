@@ -75,8 +75,21 @@
 
 - name: Rejoin decision - demote only if this DC is primary in its DCS and the other DC has a writer
   ansible.builtin.set_fact:
-    _demote_to_standby: "{{ _own_dcs_cfg.rc == 0 and ('standby_cluster:' not in _own_dcs_cfg.stdout) }}"
+    _demote_to_standby: "{{ (not (reinit_requested_explicitly | default(false) | bool)) and _own_dcs_cfg.rc == 0 and ('standby_cluster:' not in _own_dcs_cfg.stdout) }}"
   when: inventory_hostname in groups['primary_cluster'] and _other_dc_writers | length > 0
+  tags: multidc_guard
+
+# An explicit reinit is an operator rebuild of this primary cluster, so it is never demoted.
+- name: Report skipped rejoin demotion on explicit reinit
+  ansible.builtin.debug:
+    msg: >-
+      reinit_cluster=true was given explicitly: not demoting {{ inventory_hostname }} even though
+      {{ _other_dc_writers | join(', ') }} answers as a writer. Make sure that writer is not
+      another live primary, or two writers will run.
+  when:
+    - inventory_hostname in groups['primary_cluster']
+    - _other_dc_writers | length > 0
+    - reinit_requested_explicitly | default(false) | bool
   tags: multidc_guard
 
 - name: Rejoin step 1 - permanent physical slot on the new primary's DCS
@@ -97,13 +110,36 @@
   when: inventory_hostname in groups['primary_cluster'] and (_demote_to_standby | default(false))
   tags: multidc_guard
 
-- name: Rejoin step 3 - point this DC's DCS at the new primary (standby_cluster)
+# Step 3 writes the standby_cluster block with --apply, not --set. --set fails when the
+# top-level key does not exist yet (this DC was a primary, so standby_cluster is absent).
+# --apply merges the whole block and creates the key. Patroni is stopped on this DC (step 2),
+# so the REST API is not available and the DCS is written with patronictl.
+- name: Rejoin step 3a - write standby_cluster block to a temporary file
+  ansible.builtin.copy:
+    dest: /tmp/multidc_standby_cluster.json
+    mode: "0600"
+    content: "{{ {'standby_cluster': {'host': _new_host, 'port': (postgresql_port | default('5432') | int), 'primary_slot_name': _slot_name}} | to_nice_json }}"
+  vars:
+    _new_host: "{{ (_other_dc_writers | default([]))[0] | default('') }}"
+    _slot_name: "{{ hostvars[(_other_dc_writers | default([]))[0] | default(inventory_hostname)].patroni_standby_cluster_slot_name | default('standby_cluster_slot') }}"
+  run_once: true
+  when: inventory_hostname in groups['primary_cluster'] and (_demote_to_standby | default(false))
+  tags: multidc_guard
+
+- name: Rejoin step 3b - apply standby_cluster block to this DC's DCS
   ansible.builtin.command: >-
     patronictl -c /etc/patroni/patroni.yml edit-config {{ patroni_cluster_name }} --force
-    --set "standby_cluster.host={{ (_other_dc_writers | default([]))[0] | default('') }}"
-    --set "standby_cluster.port={{ postgresql_port | default('5432') }}"
-    --set "standby_cluster.primary_slot_name={{ hostvars[(_other_dc_writers | default([]))[0] | default(inventory_hostname)].patroni_standby_cluster_slot_name | default('standby_cluster_slot') }}"
+    --apply /tmp/multidc_standby_cluster.json
   changed_when: true
+  run_once: true
+  when: inventory_hostname in groups['primary_cluster'] and (_demote_to_standby | default(false))
+  tags: multidc_guard
+
+- name: Rejoin step 3c - remove the temporary file
+  ansible.builtin.file:
+    path: /tmp/multidc_standby_cluster.json
+    state: absent
+  run_once: true
   when: inventory_hostname in groups['primary_cluster'] and (_demote_to_standby | default(false))
   tags: multidc_guard
 

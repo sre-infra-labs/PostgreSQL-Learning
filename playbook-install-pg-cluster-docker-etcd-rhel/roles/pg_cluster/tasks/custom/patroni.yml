@@ -337,7 +337,7 @@
   rescue:
     - name: Validate cluster health via patronictl (alternative method)
       ansible.builtin.shell: |
-        patronictl -c /etc/patroni/patroni.yml list --format json 2>&1 | python3 -m json.tool || patronictl -c /etc/patroni/patroni.yml list
+        /usr/local/bin/patronictl -c /etc/patroni/patroni.yml list --format json 2>&1 | python3 -m json.tool || /usr/local/bin/patronictl -c /etc/patroni/patroni.yml list
       args:
         executable: /bin/bash
       register: _patronictl_status
@@ -353,7 +353,7 @@
 
     - name: Verify this node is in cluster and has leadership role
       ansible.builtin.shell: |
-        patronictl -c /etc/patroni/patroni.yml list 2>&1 | grep -E "{{ inventory_hostname }}.*(Leader|Standby-leader)" && echo "ok" || echo "fail"
+        /usr/local/bin/patronictl -c /etc/patroni/patroni.yml list 2>&1 | grep -E "{{ inventory_hostname }}.*(Leader|Standby-leader)" && echo "ok" || echo "fail"
       args:
         executable: /bin/bash
       register: _patronictl_grep

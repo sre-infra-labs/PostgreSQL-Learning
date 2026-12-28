@@ -9,6 +9,12 @@
   delegate_to: localhost
   when: ansible_version.full is version(minimal_ansible_version, '<')
 
+# Remember an explicit -e reinit_cluster=true BEFORE the auto-enable below overrides it.
+# multidc_guard.yml uses this to tell an operator rebuild apart from an old primary rejoining.
+- name: Record whether reinit_cluster was given explicitly
+  ansible.builtin.set_fact:
+    reinit_requested_explicitly: "{{ reinit_cluster | default(false) | bool }}"
+
 # -------------------------------------------------------------------
 #  FRESH INSTALL GUARDS — skip these on reinit
 # -------------------------------------------------------------------
