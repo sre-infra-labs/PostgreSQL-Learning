@@ -1,7 +1,7 @@
 minimal_ansible_version: "2.18.0"
-patroni_install_version: "4.0.6"
+patroni_install_version: "5.0.0"   # supports PostgreSQL 9.3–19
 postgres_exporter_version: "0.17.1"
-etcd_version: "3.5.17"   # etcd binary version (downloaded from GitHub releases)
+etcd_version: "3.7.5"   # etcd binary version (downloaded from GitHub releases)
 
 # etcd cluster hosts — built dynamically from inventory IPs
 # Patroni connects to all 3 etcd members for HA DCS
@@ -94,6 +94,13 @@ postgresql_scripts_dir:   "{{ postgresql_home_dir }}/{{ postgresql_version }}/sc
 postgresql_conf_dir:      "{{ postgresql_data_dir }}"
 postgresql_bin_dir:       "/usr/pgsql-{{ postgresql_version }}/bin"
 postgresql_log_dir:       "/var/log/postgresql"
+# Log cleanup (custom/logging.yml): compress logs older than N days, delete compressed logs older than M days
+postgresql_log_compress_after_days: 7
+postgresql_log_delete_after_days:   30
+
+# Sample database restored on the primary leader when restore_stackoverflow2010 is true (hosts.yml)
+stackoverflow2010_db_name: "stackoverflow2010"
+stackoverflow2010_dump_file: "/stale-storage/Softwares/PostgreSQL/PostgreSQL-Sample-Dbs/stackoverflow-postgres-2010-v0.1/dump-stackoverflow2010-202408101013.sql"
 postgresql_unix_socket_dir: "/var/run/postgresql"
 postgresql_stats_temp_directory_path: "{{ postgresql_home_dir }}_stats_tmp"
 
@@ -183,26 +190,48 @@ postgresql_parameters:
   - { option: "cron.timezone",                 value: "Asia/Kolkata" }
   - { option: "cron.use_background_workers",   value: "on" }
   - { option: "track_io_timing",               value: "on" }
-  - { option: "log_lock_waits",                value: "on" }
-  - { option: "log_temp_files",                value: "0" }
   - { option: "track_activities",              value: "on" }
   - { option: "track_activity_query_size",     value: "4096" }
   - { option: "track_counts",                  value: "on" }
   - { option: "track_functions",               value: "all" }
-  - { option: "log_checkpoints",               value: "on" }
-  - { option: "logging_collector",             value: "on" }
-  - { option: "log_truncate_on_rotation",      value: "on" }
-  - { option: "log_rotation_age",              value: "1d" }
-  - { option: "log_rotation_size",             value: "0" }
-  - { option: "log_line_prefix",               value: "'%t [%p-%l] %r %q%u@%d '" }
-  - { option: "log_filename",                  value: "postgresql-%a.log" }
-  - { option: "log_directory",                 value: "{{ postgresql_log_dir }}" }
-  - { option: "log_statement",                 value: "ddl" }
   - { option: "hot_standby_feedback",          value: "on" }
   - { option: "max_standby_streaming_delay",   value: "30s" }
   - { option: "wal_receiver_status_interval",  value: "10s" }
   - { option: "idle_in_transaction_session_timeout", value: "10min" }
   - { option: "jit",                           value: "off" }
+
+  # ---- Logging: destination, file naming and rotation ----------------------
+  # Log files are written by the logging collector to postgresql_log_dir.
+  - { option: "logging_collector",             value: "on" }            # capture stderr output into log files (needs restart)
+  - { option: "log_destination",               value: "stderr" }        # send log output to the collector only
+  - { option: "log_directory",                 value: "{{ postgresql_log_dir }}" }  # folder for log files (must exist)
+  - { option: "log_filename",                  value: "postgresql-%Y-%m-%d_%H%M%S.log" }  # timestamped file name per rotation
+  - { option: "log_file_mode",                 value: "0640" }          # log files: owner rw, group r, others none
+  - { option: "log_rotation_age",              value: "1d" }            # start a new file every day
+  - { option: "log_rotation_size",             value: "50MB" }          # ...or when a file reaches 50 MB
+  - { option: "log_truncate_on_rotation",      value: "on" }            # overwrite a same-named file instead of appending
+
+  # ---- Logging: message format and severity --------------------------------
+  - { option: "log_line_prefix",               value: "'%t [%p]: [%l-1] user=%u,db=%d,app=%a,client=%h '" }  # time, pid, line no., user, db, app, client
+  - { option: "log_min_messages",              value: "warning" }       # write warnings and above to the log
+  - { option: "log_min_error_statement",       value: "error" }         # include the SQL text for errors and above
+
+  # ---- Logging: locks, deadlocks, temp files, checkpoints -----------------
+  - { option: "log_lock_waits",                value: "on" }            # log a message when a lock wait exceeds deadlock_timeout
+  - { option: "deadlock_timeout",              value: "5s" }            # wait this long for a lock before checking for deadlock
+  - { option: "log_temp_files",                value: "20MB" }          # log temp files larger than 20 MB
+  - { option: "log_checkpoints",               value: "on" }            # log each checkpoint with timing and write stats
+
+  # ---- Logging: connections --------------------------------------------------
+  - { option: "log_connections",               value: "on" }            # log each new connection
+  - { option: "log_disconnections",            value: "on" }            # log each session end with its duration
+
+  # ---- Logging: statements (DDL always, slow and sampled DML) --------------
+  - { option: "log_statement",                 value: "ddl" }           # always log DDL statements
+  - { option: "log_min_duration_statement",    value: "500" }           # log any statement slower than 500 ms (ms)
+  - { option: "log_min_duration_sample",       value: "100" }           # above 100 ms, log only a sample of statements
+  - { option: "log_statement_sample_rate",     value: "0.8" }           # fraction (0-1) of those statements to log
+  - { option: "log_transaction_sample_rate",   value: "0.5" }           # fraction (0-1) of transactions to log in full
 
 # -------------------------------------------------------------------
 # Patroni

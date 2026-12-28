@@ -1,0 +1,109 @@
+---
+# -------------------------------------------------------------------
+# Restore the stackoverflow2010 sample database on the primary leader.
+# Included from tasks/main.yml only when restore_stackoverflow2010 is true
+# and the host is in primary_cluster (set in hosts.yml). Replicas receive the
+# data through streaming replication.
+#
+# The dump is PostgreSQL custom format (PGDMP), so it is restored with
+# pg_restore. It is streamed from the Ansible controller into the container
+# through `docker exec -i`, so the 1.5 GB file is never copied into the image
+# or a volume. pg_restore reads it from stdin, which means no -j (parallel).
+#
+# The restore runs whenever the dump's tables are missing, not only when the
+# database was just created. A failed earlier attempt therefore leaves a
+# database that the next run repairs instead of skipping.
+# -------------------------------------------------------------------
+- name: Begin pg_cluster/custom/sample_stackoverflow2010.yml
+  ansible.builtin.debug:
+    msg: "Restoring sample database {{ stackoverflow2010_db_name }} on the primary leader from {{ stackoverflow2010_dump_file }}"
+
+- name: Check the dump file exists on the Ansible controller
+  ansible.builtin.stat:
+    path: "{{ stackoverflow2010_dump_file }}"
+  register: _so2010_dump
+  delegate_to: localhost
+  become: false   # runs on the controller as the invoking user; play-level become is for the container
+  when: inventory_hostname in groups['primary_cluster_leader']
+
+- name: Fail if the dump file is missing
+  ansible.builtin.assert:
+    that:
+      - _so2010_dump.stat.exists
+      - _so2010_dump.stat.isreg
+    fail_msg: "Dump file not found on the controller: {{ stackoverflow2010_dump_file }}"
+    success_msg: "Dump file found: {{ stackoverflow2010_dump_file }}"
+  when: inventory_hostname in groups['primary_cluster_leader']
+
+- name: Create database {{ stackoverflow2010_db_name }} (owner postgres) if it does not exist
+  community.postgresql.postgresql_db:
+    name: "{{ stackoverflow2010_db_name }}"
+    state: present
+    login_user: postgres
+  become_user: postgres
+  when: inventory_hostname in groups['primary_cluster_leader']
+
+# Count the dump's tables that already exist. 0 means the restore has not run (or failed).
+- name: Count existing dump tables in {{ stackoverflow2010_db_name }} before restore
+  community.postgresql.postgresql_query:
+    db: "{{ stackoverflow2010_db_name }}"
+    login_user: postgres
+    query: >-
+      SELECT count(*) AS n FROM information_schema.tables
+      WHERE table_schema = 'public'
+        AND table_name IN ('badges','comments','postlinks','posts','tags','users','votes')
+  become_user: postgres
+  register: _so2010_before
+  when: inventory_hostname in groups['primary_cluster_leader']
+
+# The dump starts with CREATE SCHEMA public, which fails if the schema exists.
+# A new database always has an empty public schema, so drop it first. Only done
+# when the dump's tables are missing, so restored data is never dropped.
+- name: Drop the empty public schema so the dump can recreate it
+  community.postgresql.postgresql_schema:
+    db: "{{ stackoverflow2010_db_name }}"
+    name: public
+    state: absent
+    login_user: postgres
+  become_user: postgres
+  when:
+    - inventory_hostname in groups['primary_cluster_leader']
+    - _so2010_before.query_result[0].n | int == 0
+
+- name: Restore {{ stackoverflow2010_db_name }} from the custom-format dump (when its tables are missing)
+  ansible.builtin.shell: |
+    set -o pipefail
+    docker exec -i -u postgres {{ inventory_hostname }} \
+      pg_restore --no-owner --no-privileges --exit-on-error \
+        -d {{ stackoverflow2010_db_name }} < "{{ stackoverflow2010_dump_file }}"
+  args:
+    executable: /bin/bash
+  delegate_to: localhost
+  become: false   # docker CLI runs as the invoking user (must be in the docker group)
+  changed_when: true
+  when:
+    - inventory_hostname in groups['primary_cluster_leader']
+    - _so2010_before.query_result[0].n | int == 0
+
+# Expect the seven tables in the dump. Failing here means the restore is incomplete.
+- name: Verify restored tables in {{ stackoverflow2010_db_name }}
+  community.postgresql.postgresql_query:
+    db: "{{ stackoverflow2010_db_name }}"
+    login_user: postgres
+    query: >-
+      SELECT count(*) AS n FROM information_schema.tables
+      WHERE table_schema = 'public'
+        AND table_name IN ('badges','comments','postlinks','posts','tags','users','votes')
+  become_user: postgres
+  register: _so2010_verify
+  failed_when: _so2010_verify.query_result[0].n | int != 7
+  when:
+    - inventory_hostname in groups['primary_cluster_leader']
+    - _so2010_before.query_result[0].n | int == 0
+
+- name: End pg_cluster/custom/sample_stackoverflow2010.yml
+  ansible.builtin.debug:
+    msg: >-
+      {{ stackoverflow2010_db_name }} on {{ inventory_hostname }}:
+      {{ 'restored and verified (7 tables)' if (_so2010_before.query_result[0].n | int == 0) else 'tables already present, restore skipped' }}
+  when: inventory_hostname in groups['primary_cluster_leader']

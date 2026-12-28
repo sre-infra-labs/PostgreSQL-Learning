@@ -44,6 +44,11 @@
       tags: network_connectivity
   tags: network_connectivity
 
+- name: Include defaults/firewall.yml
+  include_vars:
+    file: "{{ role_path }}/defaults/firewall.yml"
+  tags: always
+
 - name: Configure host firewall (firewalld)
   include_tasks:
     file: custom/firewall.yml
@@ -85,6 +90,13 @@
     apply:
       tags: multidc_guard
   tags: multidc_guard
+
+- name: Configure PostgreSQL logging (log directory, permissions, log cleanup)
+  include_tasks:
+    file: custom/logging.yml
+    apply:
+      tags: logging
+  tags: logging
 
 - name: Install and configure Patroni
   include_tasks:
@@ -142,6 +154,16 @@
     apply:
       tags: users
   tags: users
+
+- name: Restore stackoverflow2010 sample database (when restore_stackoverflow2010 is true in hosts.yml)
+  include_tasks:
+    file: custom/sample_stackoverflow2010.yml
+    apply:
+      tags: sample_db
+  when:
+    - restore_stackoverflow2010 | default(false) | bool
+    - inventory_hostname in groups['primary_cluster']
+  tags: sample_db
 
 - name: Create replication slot config objects in postgres db
   include_tasks:

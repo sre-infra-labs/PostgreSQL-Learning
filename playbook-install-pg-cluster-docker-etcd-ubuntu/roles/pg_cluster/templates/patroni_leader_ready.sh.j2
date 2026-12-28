@@ -1,0 +1,106 @@
+#!/bin/bash
+# -------------------------------------------------------------------
+# Leader readiness check — managed by Ansible (roles/pg_cluster/templates/patroni_leader_ready.sh.j2).
+# Ansible calls this script repeatedly (interval: patroni_leader_ready_interval_seconds).
+# The LAST line it prints is the status:
+#   READY: <detail>    PostgreSQL accepts connections -> Ansible stops waiting
+#   WAITING: <detail>  still healthy, keep waiting
+#   FAILED: <cause>    replica creation / Patroni / PostgreSQL failed -> Ansible stops and fails
+# Lines before the last one are diagnostic error lines from the logs.
+# -------------------------------------------------------------------
+# Values rendered from dba_vars.yml (patroni_leader_ready_*)
+MAX_SECONDS="${1:-{{ patroni_leader_ready_max_seconds }}}"
+INTERVAL_SECONDS={{ patroni_leader_ready_interval_seconds }}
+NOPROC_LIMIT={{ patroni_leader_ready_noproc_checks }}     # consecutive checks without a copy process before FAILED
+PROBE_TIMEOUT={{ patroni_leader_ready_probe_timeout_seconds }}      # seconds for each psql connection probe
+PATRONICTL_TIMEOUT={{ patroni_leader_ready_patronictl_timeout_seconds }}     # seconds for each patronictl list call
+STATE_FILE=/tmp/patroni_leader_ready.state
+PATRONI_CONF=/etc/patroni/patroni.yml
+PATRONI_LOG=/var/log/patroni/patroni.log
+PG_LOG_DIR=/var/log/postgresql
+HOST="$(hostname)"
+
+now=$(date +%s)
+[ -f "$STATE_FILE" ] || echo "$now 0" > "$STATE_FILE"
+read -r start_ts noproc < "$STATE_FILE"
+elapsed=$((now - start_ts))
+
+# Error lines from Patroni (log file and journal) and the newest PostgreSQL log.
+collect_errors() {
+  {
+    grep -hE 'ERROR|FATAL|PANIC|Traceback|failed|Exception' "$PATRONI_LOG" 2>/dev/null | tail -n 8
+    latest=$(ls -t "$PG_LOG_DIR"/postgresql-*.log 2>/dev/null | head -n 1)
+    [ -n "$latest" ] && grep -hE 'ERROR|FATAL|PANIC' "$latest" 2>/dev/null | tail -n 8
+    journalctl -u patroni --no-pager -n 300 2>/dev/null | grep -E 'ERROR|FATAL|Traceback|failed' | tail -n 5
+  } | sed 's/^/  | /'
+}
+
+# 1. PostgreSQL accepts connections -> done
+if timeout "$PROBE_TIMEOUT" psql -w -h 127.0.0.1 -U postgres -d postgres -Atc 'SELECT 1' >/dev/null 2>&1; then
+  echo "READY: PostgreSQL accepts connections on $HOST after ${elapsed}s"
+  exit 0
+fi
+
+# 2. Time limit reached -> fail
+if [ "$elapsed" -ge "$MAX_SECONDS" ]; then
+  collect_errors
+  echo "FAILED: timed out after ${elapsed}s (limit ${MAX_SECONDS}s) waiting for PostgreSQL on $HOST"
+  exit 0
+fi
+
+# 3. Patroni must be running
+if ! pgrep -f "patroni $PATRONI_CONF" >/dev/null 2>&1; then
+  collect_errors
+  echo "FAILED: Patroni process is not running on $HOST (after ${elapsed}s)"
+  exit 0
+fi
+
+# 4. Patroni's view of this member
+member_state=$(PATRONICTL_CONFIG_FILE=$PATRONI_CONF timeout "$PATRONICTL_TIMEOUT" patronictl list -f json 2>/dev/null \
+  | jq -r --arg n "$HOST" '.[] | select(.Member == $n) | .State' 2>/dev/null | head -n 1)
+
+case "$member_state" in
+  "creating replica"|"initializing"|"bootstrapping")
+    # Replica copy is healthy only while a copy process is running.
+    if pgrep -f 'pg_basebackup|pgbackrest.*restore' >/dev/null 2>&1; then
+      echo "$start_ts 0" > "$STATE_FILE"
+      size=$(du -sh /var/lib/postgresql/*/main 2>/dev/null | head -n 1 | cut -f1)
+      echo "WAITING: state='$member_state', copy process running, data dir ${size:-?}, elapsed ${elapsed}s"
+    else
+      noproc=$((noproc + 1))
+      echo "$start_ts $noproc" > "$STATE_FILE"
+      if [ "$noproc" -ge "$NOPROC_LIMIT" ]; then
+        collect_errors
+        echo "FAILED: replica creation stopped on $HOST: Patroni state '$member_state' but no pg_basebackup or pgbackrest restore process for $((noproc * INTERVAL_SECONDS))s (after ${elapsed}s)"
+      else
+        echo "WAITING: state='$member_state', no copy process seen ($noproc/$NOPROC_LIMIT), elapsed ${elapsed}s"
+      fi
+    fi
+    ;;
+  "")
+    echo "WAITING: Patroni member state not available yet, elapsed ${elapsed}s"
+    ;;
+  "running"|"starting"|"streaming"|"in archive recovery"|"promoted"|"leader")
+    echo "$start_ts 0" > "$STATE_FILE"
+    echo "WAITING: state='$member_state', PostgreSQL not accepting connections yet, elapsed ${elapsed}s"
+    ;;
+  "stopped"|"unknown")
+    # Transient right after Patroni starts; only a persistent stop is a failure.
+    noproc=$((noproc + 1))
+    echo "$start_ts $noproc" > "$STATE_FILE"
+    if [ "$noproc" -ge "$NOPROC_LIMIT" ]; then
+      collect_errors
+      echo "FAILED: Patroni state '$member_state' on $HOST for $((noproc * INTERVAL_SECONDS))s, PostgreSQL did not start (after ${elapsed}s)"
+    else
+      echo "WAITING: state='$member_state' ($noproc/$NOPROC_LIMIT), PostgreSQL may still be starting, elapsed ${elapsed}s"
+    fi
+    ;;
+  *failed*|*crashed*)
+    collect_errors
+    echo "FAILED: Patroni reports state '$member_state' on $HOST (after ${elapsed}s)"
+    ;;
+  *)
+    echo "WAITING: state='$member_state' (not a failure state), elapsed ${elapsed}s"
+    ;;
+esac
+exit 0

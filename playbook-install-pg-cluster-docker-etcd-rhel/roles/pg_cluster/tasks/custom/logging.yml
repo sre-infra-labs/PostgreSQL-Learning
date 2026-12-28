@@ -1,0 +1,47 @@
+---
+# -------------------------------------------------------------------
+# PostgreSQL logging support: log directory, permissions and log cleanup.
+# The logging parameters themselves (log_*, logging_collector, ...) are in
+# defaults/main.yml (postgresql_parameters) and reach every node through the
+# Patroni DCS, written by custom/patroni.yml.
+# -------------------------------------------------------------------
+- name: Begin pg_cluster/custom/logging.yml
+  ansible.builtin.debug:
+    msg: "Preparing PostgreSQL log directory {{ postgresql_log_dir }} and log cleanup on {{ inventory_hostname }}"
+
+- name: Create PostgreSQL log directory (owned by postgres, 0750)
+  ansible.builtin.file:
+    path: "{{ postgresql_log_dir }}"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0750"
+
+# cronie is installed in defaults/main.yml system_packages; the RHEL service unit is "crond"
+- name: Ensure cron service (crond) is running
+  ansible.builtin.service:
+    name: crond
+    state: started
+    enabled: true
+
+# Compress logs older than postgresql_log_compress_after_days, then delete
+# compressed logs older than postgresql_log_delete_after_days. The active log
+# is never touched because it was modified recently.
+- name: Deploy /etc/cron.d/postgresql-log-cleanup
+  ansible.builtin.copy:
+    dest: /etc/cron.d/postgresql-log-cleanup
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible — PostgreSQL log cleanup
+      SHELL=/bin/bash
+      PATH=/usr/sbin:/usr/bin:/sbin:/bin
+      # compress logs older than {{ postgresql_log_compress_after_days }} days (minute 30, hourly)
+      30 * * * * postgres find {{ postgresql_log_dir }} -name 'postgresql-*.log' -mtime +{{ postgresql_log_compress_after_days }} -exec gzip {} \;
+      # delete compressed logs older than {{ postgresql_log_delete_after_days }} days (minute 40, hourly)
+      40 * * * * postgres find {{ postgresql_log_dir }} -name 'postgresql-*.log.gz' -mtime +{{ postgresql_log_delete_after_days }} -delete
+
+- name: End pg_cluster/custom/logging.yml
+  ansible.builtin.debug:
+    msg: "Log directory and cleanup configured on {{ inventory_hostname }} (cron: /etc/cron.d/postgresql-log-cleanup)"

@@ -298,6 +298,31 @@ docker exec docpg-cls1-pg4 patronictl -c /etc/patroni/patroni.yml list
 
 # Verify docpg-cls1-pg4 can reach primary cluster leader
 docker exec docpg-cls1-pg4 psql -h 172.18.0.10 -p 5432 -U postgres -c "SELECT 1;"
+
+# Add public key to authorized keys for ssh
+for c in docpg-cls1-pg{4..6}; do
+  docker exec -i "$c" sh -c 'mkdir -p /home/ansible/.ssh && cat >> /home/ansible/.ssh/authorized_keys && chown -R ansible:ansible /home/ansible/.ssh && chmod 700 /home/ansible/.ssh && chmod 600 /home/ansible/.ssh/authorized_keys' < ~/.ssh/id_ed25519.pub
+done
+
+# Add hosts entries
+sudo nano /etc/hosts
+  # Docker containers: Ubuntu
+  172.18.0.10 docpg-cls1-writer
+  172.18.0.11 docpg-cls1-pg1
+  172.18.0.12 docpg-cls1-pg2
+  172.18.0.13 docpg-cls1-pg3
+  172.18.0.14 docpg-cls1-pg4
+  172.18.0.15 docpg-cls1-pg5
+  172.18.0.16 docpg-cls1-pg6
+
+# Validate ssh & pg connectivity
+ssh ansible@docpg-cls1-pg4 'whoami'
+psql -h docpg-cls1-pg4 -U postgres
+
+# give read access for patroni.yml to others
+for c in docpg-cls1-pg{1..6}; do
+  docker exec -i "$c" sh -c 'sudo chmod o+x /etc/patroni && sudo chmod o+r /etc/patroni/patroni.yml'
+done
 ```
 
 ---

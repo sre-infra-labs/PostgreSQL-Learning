@@ -64,12 +64,6 @@
     mode: "0644"
   notify: reload systemd daemon
 
-- name: Create PostgreSQL log directory
-  ansible.builtin.file:
-    path: "{{ postgresql_log_dir }}"
-    state: directory
-    mode: "0700"
-
 - name: Check if postgres OS user exists
   ansible.builtin.command: id postgres
   register: postgres_user_check
@@ -248,23 +242,50 @@
 # --- LEADER: Validate PostgreSQL is running ---
 - name: "Validate PostgreSQL on leader {{ inventory_hostname }}"
   block:
-    - name: Check PostgreSQL connection
-      ansible.builtin.shell: |
-        psql -h 127.0.0.1 -U postgres -d postgres -c "SELECT version();" 2>&1
-      args:
-        executable: /bin/bash
-      register: _pg_check_leader
-      until: _pg_check_leader.stdout | length > 0 and "PostgreSQL" in _pg_check_leader.stdout
-      retries: 10
-      delay: 1
-      timeout: 30
+    # Stay in the loop until PostgreSQL accepts connections, or the script reports
+    # FAILED (replica creation stopped, Patroni down, state failed) or the time limit
+    # is reached. Each check is 'patroni_leader_ready_interval_seconds' apart.
+    - name: Reset leader readiness state
+      ansible.builtin.file:
+        path: /tmp/patroni_leader_ready.state
+        state: absent
+
+    - name: Deploy leader readiness check script
+      ansible.builtin.template:
+        src: "{{ role_path }}/templates/patroni_leader_ready.sh.j2"
+        dest: /usr/local/bin/patroni_leader_ready.sh
+        mode: "0755"
+
+    - name: "Wait for PostgreSQL on leader {{ inventory_hostname }} (max {{ patroni_leader_ready_max_seconds }}s, check every {{ patroni_leader_ready_interval_seconds }}s)"
+      ansible.builtin.command: "/usr/local/bin/patroni_leader_ready.sh {{ patroni_leader_ready_max_seconds }}"
+      register: _leader_ready
+      changed_when: false
+      failed_when: false
+      become_user: postgres
+      retries: "{{ ((patroni_leader_ready_max_seconds | int) // (patroni_leader_ready_interval_seconds | int)) + 60 }}"
+      delay: "{{ patroni_leader_ready_interval_seconds | int }}"
+      until: (_leader_ready.stdout_lines | last | default('no readiness output')) is not match('^WAITING')
+
+    - name: Fail with the exact cause if PostgreSQL on leader is not ready
+      ansible.builtin.fail:
+        msg: |
+          {{ _leader_ready.stdout_lines | last | default('FAILED: no output from readiness check') }}
+
+          Full readiness output on {{ inventory_hostname }}:
+          {{ _leader_ready.stdout }}
+      when: (_leader_ready.stdout_lines | last | default('')) is not match('^READY')
+
+    - name: Show PostgreSQL version on leader
+      ansible.builtin.command: psql -h 127.0.0.1 -U postgres -d postgres -Atc "SELECT version();"
+      register: _pg_version_leader
+      changed_when: false
       become_user: postgres
 
     - name: "DEBUG: PostgreSQL version on leader"
       ansible.builtin.debug:
         msg: |
           PostgreSQL status on leader:
-          {{ _pg_check_leader.stdout }}
+          {{ _pg_version_leader.stdout }}
   rescue:
     - name: Collect PostgreSQL logs on leader
       ansible.builtin.command: journalctl -u postgresql -n 30 --no-pager
@@ -293,6 +314,7 @@
       ansible.builtin.fail:
         msg: |
           PostgreSQL failed to start on leader {{ inventory_hostname }}.
+          Readiness result: {{ (_leader_ready.stdout_lines | default([]) | last) | default('check did not run') }}
           Check logs above for details.
   when: >
     (pg_cluster_activate_services | default(true) | bool) and
