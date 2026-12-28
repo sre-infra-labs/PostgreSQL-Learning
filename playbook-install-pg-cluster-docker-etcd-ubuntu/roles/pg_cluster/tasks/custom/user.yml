@@ -48,15 +48,6 @@
   become_user: postgres
   when: inventory_hostname in groups['primary_cluster_leader']
 
-- name: Create pg_stat_statements extension
-  community.postgresql.postgresql_ext:
-    db: "{{ db_name }}"
-    name: pg_stat_statements
-    state: present
-    login_user: postgres
-  become_user: postgres
-  when: inventory_hostname in groups['primary_cluster_leader']
-
 - name: Create dblink extension
   community.postgresql.postgresql_ext:
     db: "{{ db_name }}"

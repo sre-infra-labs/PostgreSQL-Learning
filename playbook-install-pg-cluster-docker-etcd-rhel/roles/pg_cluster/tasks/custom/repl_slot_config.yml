@@ -12,6 +12,42 @@
   become_user: postgres
   when: inventory_hostname in groups['primary_cluster_leader']
 
+# Statistics are collected cluster-wide, so one database is enough to query the view.
+# Created in postgres, next to the other admin objects.
+
+- name: Create pg_stat_statements extension in postgres database
+  community.postgresql.postgresql_ext:
+    db: postgres
+    name: pg_stat_statements
+    state: present
+    login_user: postgres
+  become_user: postgres
+  when: inventory_hostname in groups['primary_cluster_leader']
+
+# pg_cron stores its job table in cron.database_name (postgres). Create it there only.
+- name: Create pg_cron extension in postgres database
+  community.postgresql.postgresql_ext:
+    db: postgres
+    name: pg_cron
+    state: present
+    login_user: postgres
+  become_user: postgres
+  when: inventory_hostname in groups['primary_cluster_leader']
+
+# Table for replication testing: insert rows on the primary and check they appear on standbys.
+- name: Create repl_test table in postgres database
+  community.postgresql.postgresql_query:
+    db: postgres
+    login_user: postgres
+    query: |
+      CREATE TABLE IF NOT EXISTS public.repl_test
+      (   id serial primary key,
+          create_datetime timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          action          citext NOT NULL
+      );
+  become_user: postgres
+  when: inventory_hostname in groups['primary_cluster_leader']
+
 - name: Create dba schema in postgres database
   community.postgresql.postgresql_schema:
     db: postgres
