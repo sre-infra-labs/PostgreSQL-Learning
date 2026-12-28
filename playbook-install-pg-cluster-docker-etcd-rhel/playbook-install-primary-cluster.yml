@@ -27,6 +27,13 @@
       ansible.builtin.debug:
         msg: "PostgreSQL {{ postgresql_version }} cluster installation completed successfully!"
 
+    - name: Show command to run a full backup now
+      ansible.builtin.debug:
+        msg: >-
+          To run a full backup now, run from the Ansible host:
+          docker exec -u postgres {{ groups['primary_cluster_leader'][0] }} /usr/local/bin/pgbackrest_backup.sh full
+      run_once: true
+
 # Full install:
 #   ansible-playbook -i hosts.yml playbook-install-pg-cluster.yml --vault-password-file=vault-pass
 #

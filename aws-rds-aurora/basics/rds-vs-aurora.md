@@ -36,7 +36,13 @@ Major differences in the storage architecture
 - reduced i/o leading to better performance
 - efficient use of resources (m/r & cpu)
 - out of the box high durability due to distributed storage
-- 
+
+
+# Storage
+
+RDS PostgreSQL uses Amazon Elastic Block Storage EBS.
+
+
 
 
 

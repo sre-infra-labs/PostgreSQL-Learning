@@ -102,3 +102,54 @@
   ansible.builtin.debug:
     msg: "pgbackrest info on {{ inventory_hostname }}: {{ standby_stanza_info.stdout_lines | default([]) | last | default('') }}"
   when: inventory_hostname in groups['standby_cluster_leader']
+
+# --- Scheduled backups (primary_cluster only) -------------------------------
+# Schedule: full Sunday 19:00, diff Monday-Saturday 19:00, incr every 6 hours.
+# Every node has the cron file, but the script runs the backup only on the Patroni primary.
+- name: Deploy pgBackRest backup script
+  ansible.builtin.template:
+    src: "{{ role_path }}/templates/pgbackrest_backup.sh.j2"
+    dest: /usr/local/bin/pgbackrest_backup.sh
+    owner: root
+    group: root
+    mode: "0755"
+  when: inventory_hostname in groups['primary_cluster']
+
+# The Slack webhook comes from the Ansible vault (SLACK_WEBHOOK_URL). The file is readable by
+# root and postgres only, because the webhook URL is a secret.
+- name: Write Slack notification settings for pgBackRest
+  ansible.builtin.copy:
+    dest: /etc/pgbackrest/notify.env
+    owner: root
+    group: postgres
+    mode: "0640"
+    content: |
+      # Managed by Ansible — used by /usr/local/bin/pgbackrest_backup.sh
+      SLACK_WEBHOOK_URL={{ SLACK_WEBHOOK_URL | default('') }}
+  no_log: true
+  when: inventory_hostname in groups['primary_cluster']
+
+- name: Warn if the Slack webhook is not set
+  ansible.builtin.debug:
+    msg: "SLACK_WEBHOOK_URL is not defined (add it to the Ansible vault). Backup failures will be logged, but Slack will not be notified."
+  when:
+    - inventory_hostname in groups['primary_cluster']
+    - (SLACK_WEBHOOK_URL | default('')) | length == 0
+
+- name: Deploy pgBackRest backup schedule (cron)
+  ansible.builtin.copy:
+    dest: /etc/cron.d/pgbackrest-backup
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible — pgBackRest schedule (runs on every primary node; the script exits unless the node is the Patroni primary)
+      SHELL=/bin/bash
+      PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      # Sunday 19:00 — full backup
+      0 19 * * 0 postgres /usr/local/bin/pgbackrest_backup.sh full
+      # Monday-Saturday 19:00 — differential backup
+      0 19 * * 1-6 postgres /usr/local/bin/pgbackrest_backup.sh diff
+      # Every 6 hours (00, 06, 12, 18) — incremental backup
+      0 0,6,12,18 * * * postgres /usr/local/bin/pgbackrest_backup.sh incr
+  when: inventory_hostname in groups['primary_cluster']

@@ -175,7 +175,7 @@ postgresql_parameters:
   - { option: "autovacuum_vacuum_cost_limit",  value: "-1" }
   - { option: "max_files_per_process",         value: "4096" }
   - { option: "archive_mode",                  value: "on" }
-  - { option: "archive_timeout",               value: "1800s" }
+  - { option: "archive_timeout",               value: "300s" }   # switch WAL at least every 5 min (RPO target 1 h)
   - { option: "archive_command",               value: "{{ pgbackrest_archive_command }}" }
   - { option: "wal_level",                     value: "replica" }
   - { option: "wal_keep_size",                 value: "512MB" }
@@ -295,7 +295,10 @@ basebackup:
 # -------------------------------------------------------------------
 pgbackrest_repo1_type: posix
 pgbackrest_repo1_path: "{{ creds.PGBACKREST_REPO1_PATH | default('/var/lib/pgbackrest') }}"
-pgbackrest_repo1_retention_full: 7
+pgbackrest_repo1_retention_full: 2          # full backups kept (weekly full)
+pgbackrest_repo1_retention_diff: 7          # differential backups kept (about a week of daily diffs)
+pgbackrest_repo1_retention_archive_type: diff  # WAL retention counts differential backups
+pgbackrest_repo1_retention_archive: 7       # keep WAL for the last 7 differential backups (about a week)
 pgbackrest_compress_type: lz4
 pgbackrest_pg1_path: "{{ postgresql_data_dir }}"
 

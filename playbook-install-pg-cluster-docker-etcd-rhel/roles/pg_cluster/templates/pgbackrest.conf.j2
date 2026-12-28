@@ -14,8 +14,13 @@ repo1-path={{ pgbackrest_s3_path | default('/pgbackrest') }}/{{ pgbackrest_stanz
 {% else %}
 repo1-path={{ pgbackrest_repo1_path | default('/var/lib/pgbackrest') }}
 {% endif +%}
-repo1-retention-full={{ pgbackrest_repo1_retention_full | default(7) }}
-repo1-retention-archive-type=full
+# Retention: 2 full backups (weekly, so 2 weeks); 7 differential backups (about a week of daily diffs);
+# WAL kept back to the oldest of the last 7 differential backups (about a week).
+repo1-retention-full-type=count
+repo1-retention-full={{ pgbackrest_repo1_retention_full | default(2) }}
+repo1-retention-diff={{ pgbackrest_repo1_retention_diff | default(7) }}
+repo1-retention-archive-type={{ pgbackrest_repo1_retention_archive_type | default('diff') }}
+repo1-retention-archive={{ pgbackrest_repo1_retention_archive | default(7) }}
 
 log-level-console=info
 log-level-file=debug

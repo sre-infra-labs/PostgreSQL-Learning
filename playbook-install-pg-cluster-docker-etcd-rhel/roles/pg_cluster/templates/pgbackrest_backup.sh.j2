@@ -1,0 +1,71 @@
+#!/bin/bash
+# -------------------------------------------------------------------
+# pgBackRest scheduled backup — managed by Ansible
+# (roles/pg_cluster/templates/pgbackrest_backup.sh.j2). Run by /etc/cron.d/pgbackrest-backup.
+# Usage: pgbackrest_backup.sh full|diff|incr
+# Runs only on the Patroni primary. Failures go to:
+#   - pgBackRest log (/var/log/pgbackrest/<stanza>-backup.log, written by pgBackRest itself)
+#   - error log      (/var/log/pgbackrest/<stanza>-backup-errors.log)
+#   - journal        (journalctl -t pgbackrest-backup)
+#   - Slack          (webhook in /etc/pgbackrest/notify.env)
+# -------------------------------------------------------------------
+TYPE="${1:-}"
+case "$TYPE" in full|diff|incr) ;; *) echo "usage: $0 full|diff|incr" >&2; exit 2 ;; esac
+
+STANZA="{{ pgbackrest_stanza_name }}"
+HOST="$(hostname)"
+TAG="pgbackrest-backup"
+ERR_LOG="/var/log/pgbackrest/${STANZA}-backup-errors.log"
+LOCK_FILE="/var/log/pgbackrest/backup.lock"
+ENV_FILE="/etc/pgbackrest/notify.env"
+
+[ -f "$ENV_FILE" ] && . "$ENV_FILE"
+
+journal() { logger -t "$TAG" -p "$1" -- "$2"; }
+
+notify_slack() {
+  if [ -z "${SLACK_WEBHOOK_URL:-}" ]; then
+    journal user.warning "Slack webhook not configured; notification skipped"
+    return 0
+  fi
+  local payload
+  payload=$(jq -n --arg title "$1" --arg body "$2" '{text: ($title + "\n```" + $body + "```")}')
+  curl -sS -m 15 -X POST -H 'Content-Type: application/json' --data "$payload" "$SLACK_WEBHOOK_URL" >/dev/null 2>&1 \
+    || journal user.err "Slack notification failed for $TYPE backup on $HOST"
+}
+
+# 1. Only the Patroni primary runs backups (REST /primary returns 200 on the leader only).
+leader_code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://127.0.0.1:{{ patroni_restapi_port }}/primary")
+if [ "$leader_code" != "200" ]; then
+  journal user.info "skip $TYPE backup: $HOST is not the Patroni primary (REST /primary=$leader_code)"
+  exit 0
+fi
+
+# 2. One backup at a time. A run that finds the lock held is skipped, not failed.
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+  journal user.warning "skip $TYPE backup on $HOST: previous backup still running"
+  exit 0
+fi
+
+# 3. Run the backup. pgBackRest writes its own detailed log under log-path.
+output=$(pgbackrest --stanza="$STANZA" --type="$TYPE" --log-level-console=info backup 2>&1)
+rc=$?
+
+if [ "$rc" -eq 0 ]; then
+  journal user.info "$TYPE backup completed on $HOST (stanza $STANZA)"
+  exit 0
+fi
+
+# 4. Failure: keep the error lines, then report to the error log, journal and Slack.
+errors=$(printf '%s\n' "$output" | grep -E 'ERROR|WARN' | tail -n 20)
+[ -z "$errors" ] && errors=$(printf '%s\n' "$output" | tail -n 20)
+{
+  echo "$(date '+%F %T %Z') $TYPE backup FAILED on $HOST (stanza $STANZA, rc=$rc)"
+  printf '%s\n' "$errors"
+  echo
+} >> "$ERR_LOG"
+
+journal user.err "$TYPE backup FAILED on $HOST (stanza $STANZA, rc=$rc): $(printf '%s\n' "$errors" | tail -n 1)"
+notify_slack ":x: pgBackRest $TYPE backup FAILED on $HOST (stanza $STANZA, rc=$rc)" "$errors"
+exit "$rc"

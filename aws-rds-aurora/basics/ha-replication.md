@@ -305,7 +305,7 @@ SELECT application_name, state, sync_state,
 FROM pg_stat_replication;
 
 -- On standby: is it in recovery, and how far behind is replay?
-SELECT pg_is_in_recovery(),
+SELECT pg_is_in_recovery(), pg_last_xact_replay_timestamp(),
        now() - pg_last_xact_replay_timestamp() AS replay_delay;
 
 -- Promote a standby (PostgreSQL 12+)
