@@ -196,6 +196,39 @@ QPM is built on the `apg_plan_mgmt` extension. It controls which query plans the
 
 ---
 
+# Aurora Versions
+
+Aurora manages its own versions, release cycles & timelines
+
+- Aurora release minor version quarterly
+- Not all versions/features are available in all regions
+
+```psql
+select version();
+
+select aurora_version();
+
+```
+
+# Which one to choose
+
+| If this is true | Choose | Notes |
+|---|---|---|
+| DB size > 64 TiB | Aurora | |
+| IOPS > 80k | Aurora | |
+| You need small instance types | RDS | RDS has more instance types; small instances are only on RDS |
+| Read replicas needed > 5 | Aurora | |
+| In-region replication latency < 100 ms is required | Aurora | |
+| Cross-region replication latency < 1 s is required | Aurora | |
+| Failover within a region must be < 30 s | Aurora | |
+| Low RTO/RPO across regions is required | Aurora | |
+| Snapshot copying to DR is not acceptable as the DR strategy | Aurora | |
+| Performance degradation is acceptable (no Cluster Cache Management needed) | RDS | |
+| Cloning, Query Plan Management (QPM) or Serverless are useful | Aurora | |
+| Fixed, predictable cost is required | RDS | Aurora has a fixed cost plus a variable storage cost from its storage features |
+
+---
+
 ## Sources
 
 - [RDS DB instance storage](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Storage.html)
