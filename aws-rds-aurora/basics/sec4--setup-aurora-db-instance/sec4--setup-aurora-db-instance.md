@@ -251,16 +251,16 @@ Run it:
 # base directory
 cd aws-rds-aurora/basics/sec4--setup-aurora-db-instance
 
-# Password stays out of files and shell history
-read -rsp "Master password: " TF_VAR_db_master_password; echo
+# to deploy on floci
+cd envs/floci
+
+# to deploy on real aws
+cd envs/aws
+
+# Password comes as variable in ~/.custom_vars
 export TF_VAR_db_master_password
 
-# Replace the placeholders with your existing subnet group and security group
-cat > terraform.tfvars <<'EOF'
-db_subnet_group            = "my-rds-subnet-group"
-vpc_security_group_cluster = "sg-xxxxxxxx"
-EOF
-
+# create/destroy resources
 terraform init
 terraform plan
 terraform apply          # type "yes" to create
@@ -273,11 +273,5 @@ Remove everything Terraform created:
 cd /tmp/aws/tf
 terraform destroy        # type "yes" to delete
 ```
-
-Notes:
-- `skip_final_snapshot = true` matches the CloudFormation template, so deleting the cluster drops its data. Set it to `false` and add `final_snapshot_identifier` if you need a snapshot on destroy.
-- Terraform state (`terraform.tfstate`) holds the master password in plain text. Keep it out of git.
-
-
 
 
