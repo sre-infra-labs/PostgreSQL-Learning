@@ -1,14 +1,17 @@
 ---
 # Multi-DC start guard and automatic rejoin. All tasks for it live in this file.
 #
+# One rule, for every DC: if a writer exists in another DC, nodes of this DC never come up
+# as writers. The first writer keeps the role; anything else comes up as a standby of it.
+#
 #  A. guard script                  -> /usr/local/bin/patroni_multidc_guard.sh
 #  B. systemd drop-in               -> patroni.service runs the guard as ExecStartPre
-#  C. automatic rejoin (primary_cluster only):
-#       if a node of the standby_cluster group is a writer and this DC's DCS is not a
-#       standby config, this DC stops Patroni and is re-pointed at that writer as a standby.
-#       Runs on every playbook run, so an old primary that comes back is demoted
-#       before Patroni starts. No extra variables are needed.
-#  D. node list (multicluster-nodes.json) -> data directory (written once it is initialised)
+#  C. automatic rejoin (every DC group, every playbook run):
+#       if a writer exists in another DC and this DC's DCS is still a primary config,
+#       this node stops Patroni and is re-pointed at that writer as a standby.
+#       An old primary that comes back is demoted before Patroni starts.
+#  D. node list (multicluster-nodes.json) -> /etc/patroni (outside PGDATA; guard blocks if missing)
+#  E. validation of A, B and D on every node
 
 # ---------------------------------------------------------------- A + B
 - name: Deploy multi-DC guard script
@@ -49,20 +52,43 @@
   when: _multidc_dropin.changed
   tags: multidc_guard
 
-# ---------------------------------------------------------------- C (primary_cluster only, per node)
-- name: Probe standby_cluster nodes for a writer (REST /primary = 200)
-  ansible.builtin.command: curl -s -o /dev/null -m 3 -w '%{http_code}' http://{{ item }}:{{ patroni_restapi_port }}/primary
-  loop: "{{ groups['standby_cluster'] | default([]) }}"
+# ---------------------------------------------------------------- C (every DC group, per node)
+# This node's DC is the group it belongs to among the DC groups. The other DCs are every
+# node in the remaining DC groups.
+- name: Work out this node's DC group and the nodes of the other DC groups
+  ansible.builtin.set_fact:
+    _multidc_own_group: "{{ group_names | intersect(_multidc_dc_groups) | first | default('') }}"
+    _multidc_other_nodes: >-
+      {{ _multidc_dc_groups
+         | reject('equalto', group_names | intersect(_multidc_dc_groups) | first | default(''))
+         | map('extract', groups) | flatten | list }}
+  vars:
+    _multidc_dc_groups: ['primary_cluster', 'standby_cluster']
+  tags: multidc_guard
+
+# A node counts as a writer only when PostgreSQL itself accepts writes (psql, as the postgres
+# user with its .pgpass): SELECT NOT pg_is_in_recovery() returns t. Patroni's REST answer is
+# not enough, because it comes from the DCS view of this node.
+- name: Probe nodes of the other DC groups for a writer (psql, NOT pg_is_in_recovery)
+  ansible.builtin.command: >-
+    {{ postgresql_bin_dir }}/psql -X -A -t -h {{ item }} -p {{ postgresql_port }}
+    -U {{ patroni_superuser_username }} -d postgres -c 'SELECT NOT pg_is_in_recovery();'
+  environment:
+    PGPASSFILE: "{{ postgresql_home_dir }}/.pgpass"
+    PGCONNECT_TIMEOUT: "3"
+  become: true
+  become_user: postgres
+  loop: "{{ _multidc_other_nodes | default([]) }}"
   register: _writer_probe
   changed_when: false
   failed_when: false
-  when: inventory_hostname in groups['primary_cluster']
+  when: _multidc_own_group | length > 0
   tags: multidc_guard
 
-- name: Collect writers found in the standby_cluster group
+- name: Collect writers found in the other DC groups
   ansible.builtin.set_fact:
-    _other_dc_writers: "{{ _writer_probe.results | selectattr('stdout', 'defined') | selectattr('stdout', 'equalto', '200') | map(attribute='item') | list }}"
-  when: inventory_hostname in groups['primary_cluster']
+    _other_dc_writers: "{{ _writer_probe.results | default([]) | selectattr('rc', 'equalto', 0) | selectattr('stdout', 'equalto', 't') | map(attribute='item') | list }}"
+  when: _multidc_own_group | length > 0
   tags: multidc_guard
 
 - name: Read this DC's DCS config (no standby_cluster section = still configured as primary)
@@ -70,16 +96,16 @@
   register: _own_dcs_cfg
   changed_when: false
   failed_when: false
-  when: inventory_hostname in groups['primary_cluster'] and _other_dc_writers | length > 0
+  when: _multidc_own_group | length > 0 and _other_dc_writers | default([]) | length > 0
   tags: multidc_guard
 
-- name: Rejoin decision - demote only if this DC is primary in its DCS and the other DC has a writer
+- name: Rejoin decision - demote if this DC is primary in its DCS and another DC has a writer
   ansible.builtin.set_fact:
     _demote_to_standby: "{{ (not (reinit_requested_explicitly | default(false) | bool)) and _own_dcs_cfg.rc == 0 and ('standby_cluster:' not in _own_dcs_cfg.stdout) }}"
-  when: inventory_hostname in groups['primary_cluster'] and _other_dc_writers | length > 0
+  when: _multidc_own_group | length > 0 and _other_dc_writers | default([]) | length > 0
   tags: multidc_guard
 
-# An explicit reinit is an operator rebuild of this primary cluster, so it is never demoted.
+# An explicit reinit is an operator rebuild of this DC, so it is never demoted.
 - name: Report skipped rejoin demotion on explicit reinit
   ansible.builtin.debug:
     msg: >-
@@ -87,27 +113,29 @@
       {{ _other_dc_writers | join(', ') }} answers as a writer. Make sure that writer is not
       another live primary, or two writers will run.
   when:
-    - inventory_hostname in groups['primary_cluster']
-    - _other_dc_writers | length > 0
+    - _multidc_own_group | length > 0
+    - _other_dc_writers | default([]) | length > 0
     - reinit_requested_explicitly | default(false) | bool
   tags: multidc_guard
 
-- name: Rejoin step 1 - permanent physical slot on the new primary's DCS
+- name: Rejoin step 1 - permanent physical slot on the writer's DCS
   ansible.builtin.command: >-
     patronictl -c /etc/patroni/patroni.yml edit-config {{ hostvars[_writer].patroni_cluster_name }} --force
     --set "slots.{{ hostvars[_writer].patroni_standby_cluster_slot_name | default('standby_cluster_slot') }}.type=physical"
+  # delegate_to is templated even when `when` is false, so it must not fail on an empty list.
+  # Falls back to this node; the task is skipped anyway unless a writer was found.
   vars:
-    _writer: "{{ (_other_dc_writers | default([]) + [inventory_hostname]) | first }}"
-  delegate_to: "{{ (_other_dc_writers | default([]) + [inventory_hostname]) | first }}"
+    _writer: "{{ ((_other_dc_writers | default([])) + [inventory_hostname]) | first }}"
+  delegate_to: "{{ ((_other_dc_writers | default([])) + [inventory_hostname]) | first }}"
   changed_when: true
-  when: inventory_hostname in groups['primary_cluster'] and (_demote_to_standby | default(false))
+  when: _demote_to_standby | default(false)
   tags: multidc_guard
 
-- name: Rejoin step 2 - stop Patroni on this DC (it must not run as writer)
+- name: Rejoin step 2 - stop Patroni on this node (it must not run as writer)
   ansible.builtin.systemd:
     name: patroni
     state: stopped
-  when: inventory_hostname in groups['primary_cluster'] and (_demote_to_standby | default(false))
+  when: _demote_to_standby | default(false)
   tags: multidc_guard
 
 # Step 3 writes the standby_cluster block with --apply, not --set. --set fails when the
@@ -120,10 +148,10 @@
     mode: "0600"
     content: "{{ {'standby_cluster': {'host': _new_host, 'port': (postgresql_port | default('5432') | int), 'primary_slot_name': _slot_name}} | to_nice_json }}"
   vars:
-    _new_host: "{{ (_other_dc_writers | default([]))[0] | default('') }}"
-    _slot_name: "{{ hostvars[(_other_dc_writers | default([]))[0] | default(inventory_hostname)].patroni_standby_cluster_slot_name | default('standby_cluster_slot') }}"
+    _new_host: "{{ _other_dc_writers[0] }}"
+    _slot_name: "{{ hostvars[_other_dc_writers[0]].patroni_standby_cluster_slot_name | default('standby_cluster_slot') }}"
   run_once: true
-  when: inventory_hostname in groups['primary_cluster'] and (_demote_to_standby | default(false))
+  when: _demote_to_standby | default(false)
   tags: multidc_guard
 
 - name: Rejoin step 3b - apply standby_cluster block to this DC's DCS
@@ -132,7 +160,7 @@
     --apply /tmp/multidc_standby_cluster.json
   changed_when: true
   run_once: true
-  when: inventory_hostname in groups['primary_cluster'] and (_demote_to_standby | default(false))
+  when: _demote_to_standby | default(false)
   tags: multidc_guard
 
 - name: Rejoin step 3c - remove the temporary file
@@ -140,22 +168,80 @@
     path: /tmp/multidc_standby_cluster.json
     state: absent
   run_once: true
-  when: inventory_hostname in groups['primary_cluster'] and (_demote_to_standby | default(false))
+  when: _demote_to_standby | default(false)
   tags: multidc_guard
 
 # ---------------------------------------------------------------- D
-- name: Check whether PostgreSQL data directory is initialised
-  ansible.builtin.stat:
-    path: "{{ postgresql_data_dir }}/PG_VERSION"
-  register: _pgdata_initialised
+# The node list lives in /etc/patroni, not in the data directory. Patroni removes and
+# rebuilds PGDATA (initdb, pg_rewind failure, diverged timelines), which deleted the old
+# copy and made the guard skip its check. This task runs before Patroni is installed, so it
+# creates the directory itself. The guard blocks any start while the file is missing.
+- name: Ensure /etc/patroni config directory exists (guard runs before patroni.yml task)
+  ansible.builtin.file:
+    path: /etc/patroni
+    state: directory
+    mode: "0750"
   tags: multidc_guard
 
-- name: Write multicluster-nodes.json (nodes of every DC cluster)
+- name: Remove the old node list from the data directory
+  ansible.builtin.file:
+    path: "{{ postgresql_data_dir }}/multicluster-nodes.json"
+    state: absent
+  tags: multidc_guard
+
+- name: Write /etc/patroni/multicluster-nodes.json (nodes of every DC cluster)
   ansible.builtin.template:
     src: multicluster-nodes.json.j2
-    dest: "{{ postgresql_data_dir }}/multicluster-nodes.json"
-    owner: postgres
+    dest: /etc/patroni/multicluster-nodes.json
+    owner: root
     group: postgres
     mode: '0640'
-  when: _pgdata_initialised.stat.exists
+  tags: multidc_guard
+
+# ---------------------------------------------------------------- E (validation, every node)
+# Runs on each node of every DC group. It checks the guard files this node needs before
+# Patroni starts, and fails the play if any is missing or wrong.
+- name: Stat guard script, systemd drop-in and node list
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /usr/local/bin/patroni_multidc_guard.sh
+    - /etc/systemd/system/patroni.service.d/multidc-guard.conf
+    - /etc/patroni/multicluster-nodes.json
+  register: _guard_files
+  tags: multidc_guard
+
+- name: Assert the guard script, systemd drop-in and node list are present
+  ansible.builtin.assert:
+    that:
+      - _guard_files.results[0].stat.exists
+      - _guard_files.results[0].stat.mode == '0755'
+      - _guard_files.results[1].stat.exists
+      - _guard_files.results[2].stat.exists
+      - _guard_files.results[2].stat.size > 0
+    fail_msg: >-
+      Multi-DC guard files are missing or wrong on {{ inventory_hostname }}. Re-run the playbook with
+      --tags multidc_guard. Checked: /usr/local/bin/patroni_multidc_guard.sh (0755),
+      /etc/systemd/system/patroni.service.d/multidc-guard.conf, /etc/patroni/multicluster-nodes.json (non-empty).
+    success_msg: "Multi-DC guard files present on {{ inventory_hostname }}"
+  tags: multidc_guard
+
+- name: Read the node list
+  ansible.builtin.slurp:
+    src: /etc/patroni/multicluster-nodes.json
+  register: _guard_nodes_raw
+  tags: multidc_guard
+
+- name: Assert the node list is valid and lists this node and both DC groups
+  ansible.builtin.assert:
+    that:
+      - _guard_nodes_json.primary_cluster | default([]) | length > 0
+      - _guard_nodes_json.standby_cluster | default([]) | length > 0
+      - inventory_hostname in (_guard_nodes_json.primary_cluster | default([]) + _guard_nodes_json.standby_cluster | default([]))
+    fail_msg: >-
+      /etc/patroni/multicluster-nodes.json on {{ inventory_hostname }} is not valid for the guard: it must
+      list both primary_cluster and standby_cluster, and include {{ inventory_hostname }}.
+    success_msg: "Guard node list valid on {{ inventory_hostname }}"
+  vars:
+    _guard_nodes_json: "{{ _guard_nodes_raw.content | b64decode | from_json }}"
   tags: multidc_guard

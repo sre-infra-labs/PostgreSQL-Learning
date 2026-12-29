@@ -339,24 +339,37 @@ and `playbook-install-standby-cluster.yml` install them. No extra variables are 
 | --------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | Guard script    | `/usr/local/bin/patroni_multidc_guard.sh`                  | Decides whether Patroni may start                                                        |
 | systemd drop-in | `/etc/systemd/system/patroni.service.d/multidc-guard.conf` | Runs the guard as `ExecStartPre` of `patroni.service`                                    |
-| Node list       | `{{ postgresql_data_dir }}/multicluster-nodes.json`        | Nodes of each DC group (`primary_cluster`, `standby_cluster`), rendered from `hosts.yml` |
+| Node list       | `/etc/patroni/multicluster-nodes.json`                     | Nodes of each DC group (`primary_cluster`, `standby_cluster`), rendered from `hosts.yml` |
 | Guard log       | `/var/log/postgresql/multidc-guard.log`                    | One line per decision (`OK:` or `BLOCK:`)                                                |
+| Override (optional) | `/etc/patroni/multidc-guard.override`                  | If present, the guard allows the start and logs `WARN`. Operator use only                |
 
-The node list is written only after the data directory is initialised (`PG_VERSION` exists), so a first bootstrap is not affected.
+The node list is in `/etc/patroni`, not in the data directory. Patroni removes and rebuilds the data directory (`initdb`, failed `pg_rewind`, diverged timelines), which deleted the old copy. The playbook creates the file before Patroni is first installed, and asserts that it exists and is not empty.
 
 ### Start decision (runs before PostgreSQL starts)
 
-1. Node list missing: warn and allow the start (first bootstrap).
-2. This node is not listed in the node list: block.
+0. Override file present: allow, log `WARN`.
+1. Node list missing: block (fail closed). Run the playbook to write it.
+2. This node is not listed in the node list, or the file is not valid JSON: block.
 3. DCS config cannot be read (etcd unreachable): block (fail closed).
 4. DCS config has a `standby_cluster` section: allow (this DC is a standby).
-5. Otherwise (primary config): if any node of the other DC group answers `200` on `/primary`, block. Otherwise allow.
+5. Otherwise (primary config), check every node of the other DC group with two probes:
+   - PostgreSQL itself: `psql` as the postgres user, `SELECT NOT pg_is_in_recovery();`. `t` means the node accepts writes (a writer).
+   - Patroni REST `/primary`: `200` = leader, `503` = not leader, anything else = no answer.
+   - Writer (psql `t`): block.
+   - psql `f` but REST `200` (the two disagree): block as unconfirmed.
+   - psql error and REST `200` or no answer: block as unconfirmed.
+   - psql error and REST `503` (PostgreSQL down on a replica): not a writer, continue.
+   - Every node is a confirmed standby: allow.
 
 A blocked start exits with status `77`. PostgreSQL is never started, so the timeline cannot change.
 
-### Automatic rejoin (primary_cluster nodes, on every playbook run)
+> [!NOTE] Step 5 blocks when an other-DC node is down, so a primary-config DC cannot restart while the other DC is unreachable.
+> That is the intended split-brain protection. If you have confirmed by hand that no other DC is writing, create the override file on that node
+> (`touch /etc/patroni/multidc-guard.override`), start Patroni, then remove the file.
 
-When a node of `primary_cluster` finds a writer in `standby_cluster` and its own DCS still has no `standby_cluster` section, it rejoins as a standby:
+### Automatic rejoin (every DC group, on every playbook run)
+
+One rule for both DCs: if a writer exists in another DC, nodes here never come up as writers. The first writer keeps the role. When a node of either DC group finds a writer in the other group and its own DCS still has no `standby_cluster` section, it rejoins as a standby:
 
 1. Sets `slots.standby_cluster_slot.type=physical` on the new primary's DCS.
 2. Stops Patroni on this node.
@@ -376,7 +389,7 @@ docker exec docpg-cls1-pg2 journalctl -u patroni --no-pager -n 20
 docker exec docpg-cls1-pg2 systemctl status patroni --no-pager
 
 # Node list and drop-in actually on the node
-docker exec docpg-cls1-pg2 cat /var/lib/postgresql/14/main/multicluster-nodes.json
+docker exec docpg-cls1-pg2 cat /etc/patroni/multicluster-nodes.json
 docker exec docpg-cls1-pg2 cat /etc/systemd/system/patroni.service.d/multidc-guard.conf
 
 # Run the guard by hand (decision only; prints BLOCK/OK and sets exit code)

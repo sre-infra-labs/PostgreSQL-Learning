@@ -7,9 +7,16 @@
 # Exit 77 = start blocked (patroni.service has RestartPreventExitStatus=77)
 #
 # Rule: if this node's cluster is configured as PRIMARY (no standby_cluster in the DCS)
-# and any node of another data-center cluster is a writer, the node must not start.
+# and any node of another data-center cluster is a writer, or cannot be checked, the node
+# must not start. The guard fails closed: a missing node list, an unreadable DCS or an
+# unanswered REST probe all block the start.
+#
+# Operator override (use only after confirming by hand that no other DC is writing):
+#   touch /etc/patroni/multidc-guard.override   -> start allowed, logged as WARN
+#   rm    /etc/patroni/multidc-guard.override   -> normal guard behaviour again
 
-NODES_JSON="{{ postgresql_data_dir }}/multicluster-nodes.json"
+NODES_JSON="/etc/patroni/multicluster-nodes.json"
+OVERRIDE="/etc/patroni/multidc-guard.override"
 PATRONI_CFG="/etc/patroni/patroni.yml"
 API_PORT="{{ patroni_restapi_port }}"
 LOG="/var/log/postgresql/multidc-guard.log"
@@ -25,13 +32,20 @@ block() {
   exit 77
 }
 
-# 1. No node list yet (first bootstrap, before the playbook wrote it): allow.
-if [ ! -f "$NODES_JSON" ]; then
-  log "WARN: $NODES_JSON missing, guard skipped"
+# 0. Explicit operator override.
+if [ -f "$OVERRIDE" ]; then
+  log "WARN: override file $OVERRIDE present, guard bypassed for this start"
   exit 0
 fi
 
-# 2. Nodes of the OTHER data-center cluster(s).
+# 1. The node list must exist. It is written by the playbook to /etc/patroni (outside the
+#    data directory, so an initdb, rewind or diverged-timeline rebuild does not remove it).
+if [ ! -f "$NODES_JSON" ]; then
+  block "$NODES_JSON missing; cannot tell which DC is writing (run the playbook, or set the override)"
+fi
+
+# 2. Nodes of the OTHER data-center cluster(s). A corrupt file or a node that is not listed
+#    in the file blocks the start.
 OTHERS=$(python3 -c '
 import json, sys
 d = json.load(open(sys.argv[1])); me = sys.argv[2]
@@ -39,7 +53,7 @@ own = [k for k, v in d.items() if me in v]
 if not own:
     sys.exit(1)
 print(" ".join(sorted({n for k, v in d.items() if k not in own for n in v})))
-' "$NODES_JSON" "$ME") || block "$ME is not listed in $NODES_JSON"
+' "$NODES_JSON" "$ME") || block "$ME is not listed in $NODES_JSON, or the file is not valid JSON"
 
 # 3. Standby cluster? Read the DCS config (etcd). Unreadable DCS = block.
 if ! CFG=$(patronictl -c "$PATRONI_CFG" show-config 2>/dev/null); then
@@ -50,15 +64,52 @@ if echo "$CFG" | grep -q '^standby_cluster:'; then
   exit 0
 fi
 
-# 4. Primary cluster: any writer in another DC blocks this node.
+# 4. Primary cluster. Two independent checks on every node of the other DC(s):
+#    a) Patroni REST /primary: 200 = Patroni says leader, 503 = not leader, else = no answer.
+#    b) PostgreSQL itself, via psql as the postgres OS user (same .pgpass the playbook writes):
+#       SELECT NOT pg_is_in_recovery(); -> t = accepts writes, f = standby, error = no answer.
+#    A node that accepts writes is a writer. REST and psql disagreeing is treated as unknown.
+PSQL="{{ postgresql_bin_dir }}/psql"
+PGPASSFILE_PATH="{{ postgresql_home_dir }}/.pgpass"
+DB_USER="{{ patroni_superuser_username }}"
+DB_PORT="{{ postgresql_port }}"
+
+# Prints t (writable), f (standby) or error. Uses the postgres user's .pgpass.
+db_writable() {
+  r=$(PGPASSFILE="$PGPASSFILE_PATH" PGCONNECT_TIMEOUT=3 "$PSQL" -X -A -t \
+        -h "$1" -p "$DB_PORT" -U "$DB_USER" -d postgres \
+        -c 'SELECT NOT pg_is_in_recovery();' 2>/dev/null) || r="error"
+  case "$r" in
+    t|f) echo "$r" ;;
+    *)   echo "error" ;;
+  esac
+}
+
 WRITERS=""
+UNKNOWN=""
 for n in $OTHERS; do
   code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://$n:$API_PORT/primary")
-  [ "$code" = "200" ] && WRITERS="$WRITERS $n"
+  state=$(db_writable "$n")
+  log "probe $n: REST=$code psql_writable=$state"
+  case "$state" in
+    t)
+      WRITERS="$WRITERS $n" ;;
+    f)
+      [ "$code" = "200" ] && UNKNOWN="$UNKNOWN $n(REST=200 but PostgreSQL is standby)" ;;
+    error)
+      case "$code" in
+        503) ;;   # Patroni says replica and PostgreSQL does not answer: no writer there
+        *)   UNKNOWN="$UNKNOWN $n(REST=$code, psql=error)" ;;
+      esac ;;
+  esac
 done
 
 if [ -n "$WRITERS" ]; then
-  block "$ME is in the primary cluster config but writer(s) found in other DC:$WRITERS"
+  block "$ME is in the primary cluster config but PostgreSQL accepts writes on other DC node(s):$WRITERS"
+fi
+
+if [ -n "$UNKNOWN" ]; then
+  block "$ME is in the primary cluster config; other DC node(s) could not be confirmed:$UNKNOWN"
 fi
 
 log "OK: no writer in other DC ($OTHERS); $ME may start"

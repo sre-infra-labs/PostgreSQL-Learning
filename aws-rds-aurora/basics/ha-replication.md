@@ -311,3 +311,10 @@ SELECT pg_is_in_recovery(), pg_last_xact_replay_timestamp(),
 -- Promote a standby (PostgreSQL 12+)
 SELECT pg_promote();
 ```
+
+### LSN verification before Failover
+
+```bash
+
+```
+
