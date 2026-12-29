@@ -66,10 +66,19 @@
     _multidc_dc_groups: ['primary_cluster', 'standby_cluster']
   tags: multidc_guard
 
-# A node counts as a writer only when PostgreSQL itself accepts writes (psql, as the postgres
-# user with its .pgpass): SELECT NOT pg_is_in_recovery() returns t. Patroni's REST answer is
-# not enough, because it comes from the DCS view of this node.
-- name: Probe nodes of the other DC groups for a writer (psql, NOT pg_is_in_recovery)
+# Same rule as the guard script: a writer is ONLINE if PostgreSQL accepts writes (psql,
+# SELECT NOT pg_is_in_recovery() = t) or Patroni REST says leader (/primary = 200).
+# Nodes that are down are ignored.
+- name: Probe nodes of the other DC groups with the Patroni REST API (/primary)
+  ansible.builtin.command: curl -s -o /dev/null -m 3 -w '%{http_code}' http://{{ item }}:{{ patroni_restapi_port }}/primary
+  loop: "{{ _multidc_other_nodes | default([]) }}"
+  register: _rest_probe
+  changed_when: false
+  failed_when: false
+  when: _multidc_own_group | length > 0
+  tags: multidc_guard
+
+- name: Probe nodes of the other DC groups with psql (NOT pg_is_in_recovery)
   ansible.builtin.command: >-
     {{ postgresql_bin_dir }}/psql -X -A -t -h {{ item }} -p {{ postgresql_port }}
     -U {{ patroni_superuser_username }} -d postgres -c 'SELECT NOT pg_is_in_recovery();'
@@ -79,15 +88,18 @@
   become: true
   become_user: postgres
   loop: "{{ _multidc_other_nodes | default([]) }}"
-  register: _writer_probe
+  register: _psql_probe
   changed_when: false
   failed_when: false
   when: _multidc_own_group | length > 0
   tags: multidc_guard
 
-- name: Collect writers found in the other DC groups
+- name: Collect online writers found in the other DC groups
   ansible.builtin.set_fact:
-    _other_dc_writers: "{{ _writer_probe.results | default([]) | selectattr('rc', 'equalto', 0) | selectattr('stdout', 'equalto', 't') | map(attribute='item') | list }}"
+    _other_dc_writers: >-
+      {{ ((_rest_probe.results | default([]) | selectattr('stdout', 'equalto', '200') | map(attribute='item') | list)
+          + (_psql_probe.results | default([]) | selectattr('rc', 'equalto', 0) | selectattr('stdout', 'equalto', 't') | map(attribute='item') | list))
+         | unique | list }}
   when: _multidc_own_group | length > 0
   tags: multidc_guard
 
@@ -101,7 +113,9 @@
 
 - name: Rejoin decision - demote if this DC is primary in its DCS and another DC has a writer
   ansible.builtin.set_fact:
-    _demote_to_standby: "{{ (not (reinit_requested_explicitly | default(false) | bool)) and _own_dcs_cfg.rc == 0 and ('standby_cluster:' not in _own_dcs_cfg.stdout) }}"
+    # Demote only when the DCS has a real cluster config without standby_cluster. An empty DCS
+    # (cluster not bootstrapped yet, e.g. a fresh standby) is not a primary config and is never demoted.
+    _demote_to_standby: "{{ (not (reinit_requested_explicitly | default(false) | bool)) and _own_dcs_cfg.rc == 0 and (_own_dcs_cfg.stdout | trim | length > 0) and ('standby_cluster:' not in _own_dcs_cfg.stdout) }}"
   when: _multidc_own_group | length > 0 and _other_dc_writers | default([]) | length > 0
   tags: multidc_guard
 

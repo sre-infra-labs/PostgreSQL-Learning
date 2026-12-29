@@ -353,13 +353,12 @@ The node list is in `/etc/patroni`, not in the data directory. Patroni removes a
 3. DCS config cannot be read (etcd unreachable): block (fail closed).
 4. DCS config has a `standby_cluster` section: allow (this DC is a standby).
 5. Otherwise (primary config), check every node of the other DC group with two probes:
-   - PostgreSQL itself: `psql` as the postgres user, `SELECT NOT pg_is_in_recovery();`. `t` means the node accepts writes (a writer).
+   - PostgreSQL itself: `psql` as the postgres user, `SELECT NOT pg_is_in_recovery();`. `t` means the node accepts writes.
    - Patroni REST `/primary`: `200` = leader, `503` = not leader, anything else = no answer.
-   - Writer (psql `t`): block.
-   - psql `f` but REST `200` (the two disagree): block as unconfirmed.
-   - psql error and REST `200` or no answer: block as unconfirmed.
-   - psql error and REST `503` (PostgreSQL down on a replica): not a writer, continue.
-   - Every node is a confirmed standby: allow.
+   - A writer is **online** if psql returns `t`, or REST returns `200`. Block.
+   - A node that is **down** (no REST answer and no psql connection) is ignored.
+   - Anything else (for example REST `503` with PostgreSQL down) is not a writer. Continue.
+   - No writer is online: allow.
 
 A blocked start exits with status `77`. PostgreSQL is never started, so the timeline cannot change.
 

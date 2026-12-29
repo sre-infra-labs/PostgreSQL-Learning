@@ -7,9 +7,10 @@
 # Exit 77 = start blocked (patroni.service has RestartPreventExitStatus=77)
 #
 # Rule: if this node's cluster is configured as PRIMARY (no standby_cluster in the DCS)
-# and any node of another data-center cluster is a writer, or cannot be checked, the node
-# must not start. The guard fails closed: a missing node list, an unreadable DCS or an
-# unanswered REST probe all block the start.
+# and a writer is ONLINE in another data-center cluster, the node must not start.
+# Online writer = PostgreSQL accepts writes, or Patroni REST says leader. Nodes that are
+# down do not block. The guard still fails closed when it cannot know the situation:
+# a missing node list, an unreadable DCS or a corrupt node list block the start.
 #
 # Operator override (use only after confirming by hand that no other DC is writing):
 #   touch /etc/patroni/multidc-guard.override   -> start allowed, logged as WARN
@@ -64,6 +65,16 @@ if echo "$CFG" | grep -q '^standby_cluster:'; then
   exit 0
 fi
 
+# 3b. Empty DCS config (cluster not bootstrapped yet, e.g. a standby rebuilt with reinit):
+#     if this node's own patroni.yml is a standby bootstrap (standby_cluster block), Patroni
+#     will bootstrap it as a standby. It cannot come up as a writer, so allow the start.
+if [ -z "$(echo "$CFG" | tr -d '[:space:]')" ]; then
+  if grep -q '^[[:space:]]*standby_cluster:' "$PATRONI_CFG"; then
+    log "OK: DCS has no cluster config yet; $ME bootstraps as standby (standby_cluster in $PATRONI_CFG)"
+    exit 0
+  fi
+fi
+
 # 4. Primary cluster. Two independent checks on every node of the other DC(s):
 #    a) Patroni REST /primary: 200 = Patroni says leader, 503 = not leader, else = no answer.
 #    b) PostgreSQL itself, via psql as the postgres OS user (same .pgpass the playbook writes):
@@ -86,31 +97,20 @@ db_writable() {
 }
 
 WRITERS=""
-UNKNOWN=""
 for n in $OTHERS; do
   code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://$n:$API_PORT/primary")
   state=$(db_writable "$n")
   log "probe $n: REST=$code psql_writable=$state"
-  case "$state" in
-    t)
-      WRITERS="$WRITERS $n" ;;
-    f)
-      [ "$code" = "200" ] && UNKNOWN="$UNKNOWN $n(REST=200 but PostgreSQL is standby)" ;;
-    error)
-      case "$code" in
-        503) ;;   # Patroni says replica and PostgreSQL does not answer: no writer there
-        *)   UNKNOWN="$UNKNOWN $n(REST=$code, psql=error)" ;;
-      esac ;;
-  esac
+  # Online writer: PostgreSQL accepts writes (psql t), or Patroni says leader (REST 200).
+  # A node that is down (no REST answer and no psql connection) is not online, so it is ignored.
+  if [ "$state" = "t" ] || [ "$code" = "200" ]; then
+    WRITERS="$WRITERS $n"
+  fi
 done
 
 if [ -n "$WRITERS" ]; then
-  block "$ME is in the primary cluster config but PostgreSQL accepts writes on other DC node(s):$WRITERS"
+  block "$ME is in the primary cluster config but a writer is online in other DC:$WRITERS"
 fi
 
-if [ -n "$UNKNOWN" ]; then
-  block "$ME is in the primary cluster config; other DC node(s) could not be confirmed:$UNKNOWN"
-fi
-
-log "OK: no writer in other DC ($OTHERS); $ME may start"
+log "OK: no writer online in other DC ($OTHERS); $ME may start"
 exit 0
