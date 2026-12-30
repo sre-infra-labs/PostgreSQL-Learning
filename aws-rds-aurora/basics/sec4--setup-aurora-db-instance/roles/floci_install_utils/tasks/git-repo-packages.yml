@@ -6,7 +6,7 @@
 # Optional:
 #   asset_pattern - regex the release asset name must match
 #                   (default: <name>{{ git_asset_default_tail }})
-# Static values (URLs, regexes, modes, paths) are in vars/dba_vars.yaml.
+# Static values (URLs, regexes, modes, paths) are in vars/dba_vars.yml.
 
 - name: Create a temporary working directory
   ansible.builtin.tempfile:

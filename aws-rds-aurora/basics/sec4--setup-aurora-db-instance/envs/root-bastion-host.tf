@@ -51,8 +51,8 @@ module "ec2" {
   user_data        = local.is_emulator_active ? local.floci_user_data : null
 }
 
-# Point hosts.yaml at the instance after apply.
-# Runs only on create/replace; there is no destroy provisioner, so terraform destroy leaves hosts.yaml alone.
+# Point hosts.yml at the instance after apply.
+# Runs only on create/replace; there is no destroy provisioner, so terraform destroy leaves hosts.yml alone.
 # Uses the public IP when it is a real address (AWS), otherwise the private IP.
 # floci reports public_ip as 127.0.0.1 (public_dns "localhost") for instances with a public IP,
 # which is not reachable from the ansible host, so loopback addresses are skipped.
@@ -74,13 +74,13 @@ resource "terraform_data" "update_ansible_hosts" {
     }
   }
 
-  # Sets the instance IP and floci_active (true on floci, false on AWS) in hosts.yaml
+  # Sets the instance IP and floci_active (true on floci, false on AWS) in hosts.yml
   provisioner "local-exec" {
     command = <<-EOT
-      sed -i.bak -E 's/^([[:space:]]*ansible_host:).*/\1 ${local.ansible_host_ip}/' hosts.yaml && \
-      sed -i.bak -E 's/^([[:space:]]*floci_active:).*/\1 ${local.is_emulator_active}/' hosts.yaml && \
-      sed -i.bak -E 's/^([[:space:]]*ssh_command:.*@)[0-9.]+/\1${local.ansible_host_ip}/' hosts.yaml && \
-      sed -i.bak -E 's/^([[:space:]]*psql_command:.*-h )[0-9.]+/\1${local.ansible_host_ip}/' hosts.yaml
+      sed -i.bak -E 's/^([[:space:]]*ansible_host:).*/\1 ${local.ansible_host_ip}/' hosts.yml && \
+      sed -i.bak -E 's/^([[:space:]]*floci_active:).*/\1 ${local.is_emulator_active}/' hosts.yml && \
+      sed -i.bak -E 's/^([[:space:]]*ssh_command:.*@)[0-9.]+/\1${local.ansible_host_ip}/' hosts.yml && \
+      sed -i.bak -E 's/^([[:space:]]*psql_command:.*-h )[0-9.]+/\1${local.ansible_host_ip}/' hosts.yml
     EOT
   }
 }

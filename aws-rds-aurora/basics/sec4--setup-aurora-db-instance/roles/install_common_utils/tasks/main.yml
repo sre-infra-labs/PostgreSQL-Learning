@@ -1,6 +1,6 @@
 ---
 # Steps from the "Setup tools on VM/Bastion Host (Linux)" guide.
-# Static values are in vars/dba_vars.yaml.
+# Static values are in vars/dba_vars.yml.
 
 - name: Install git, psql, pgbench and jq
   ansible.builtin.dnf:

@@ -18,7 +18,7 @@ tools_home: "{{ '/root' if tools_user == 'root' else '/home/' ~ tools_user }}"
 tools_repo_url: https://github.com/acloudfan/Amazon-RDS-Aurora-Postgres-v1.git
 tools_repo_dir: "{{ tools_home }}/Amazon-RDS-Aurora-Postgres-v1"
 
-# Versions come from vars/dba_vars.yaml (psql_version, git_version, jq_version).
+# Versions come from vars/dba_vars.yml (psql_version, git_version, jq_version).
 # An empty version installs the latest package available in the dnf repo.
 tools_packages:
   - "{{ 'git-' ~ git_version if git_version else 'git' }}"

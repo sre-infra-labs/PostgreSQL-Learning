@@ -1,6 +1,6 @@
 ---
 # Install Tools on the EC2 instance.
-# Picks the role from floci_active (set in hosts.yaml):
+# Picks the role from floci_active (set in hosts.yml):
 #   floci_active: true  -> aws_floci_role
 #   floci_active: false -> aws_role
 - name: Customize EC2 Bastion Host
@@ -8,7 +8,7 @@
   gather_facts: false
 
   vars_files:
-    - vars/dba_vars.yaml
+    - vars/dba_vars.yml
 
   tasks:
     # Try the ansible user with sudo first
