@@ -1,0 +1,25 @@
+all:
+  children:
+    pg_servers:
+      hosts:
+        pg-ec2:
+          # Update from: terraform output ec2_details (public_ip / private IP)
+          ansible_host: 10.0.101.32
+      vars:
+        # true  -> floci emulator (no systemd): aws_floci_role
+        # false -> real AWS (systemd): aws_role
+        floci_active: true
+        # Tried first: ansible user with sudo. The playbook falls back to fallback_user
+        # if that login or sudo fails.
+        ansible_user: ansible
+        ansible_become: true
+        fallback_user: "{{ 'root' if floci_active | bool else 'ec2-user' }}"
+        fallback_become: "{{ not (floci_active | bool) }}"
+        # Same key pair for both users; file name matches the one Terraform writes to ~/.ssh
+        ansible_ssh_private_key_file: "{{ lookup('env', 'HOME') }}/.ssh/{{ 'floci' if floci_active | bool else 'aws' }}-ssh-key.pem"
+        pg_major_version: 17
+        # AWS: the AL2023 systemd unit reads /var/lib/pgsql/data. floci: versioned path (no systemd).
+        pg_data_dir: "{{ '/var/lib/pgsql/' ~ pg_major_version ~ '/data' if floci_active | bool else '/var/lib/pgsql/data' }}"
+        ssh_command: 'ssh root@10.0.101.32 -i ~/.ssh/floci-ssh-key.pem'
+        psql_command: 'PGPASSWORD="$TF_VAR_my_password" psql -h 10.0.101.32 -p 5432 -U postgres -d postgres'
+

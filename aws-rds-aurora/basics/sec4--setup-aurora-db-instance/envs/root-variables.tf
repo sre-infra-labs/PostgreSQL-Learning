@@ -44,7 +44,7 @@ variable "db_subnet_group" {
   default     = "private-subnets"
 }
 
-variable "vpc_security_group_name" {
+variable "db_sg_name" {
   description = "Security group name for the DB cluster instances"
   type        = string
   default     = "postgres-vpc"
@@ -80,4 +80,51 @@ variable "db_instance_class" {
     error_message = "db_instance_class must be one of the allowed classes in the CloudFormation template."
   }
 }
+
+variable "bastion_host_name" {
+  type = string
+  description = "Name of ec2 bastion host"
+  default = "rdsa-bastion-host"
+}
+
+variable "bastion_host_subnet_name" {
+  description = "Public Subnet name for bastion host"
+  type = string
+  default = "public-subnet-az1"
+}
+
+variable "bastion_host_sgs" {
+  description = "Security group name for the Bastion host"
+  type        = list(string)
+  default     = ["ssh-all","postgres-all"]
+}
+
+variable "bastion_host_instance_type" {
+  description = "Instance family for the ec2 instance"
+  type = string
+  default = "t3.medium"
+
+  validation {
+    condition = contains(["t2.micro","t2.small", "t3.micro", "t3.small", "t3.medium"], var.bastion_host_instance_type)
+    error_message = "Choose only one of the allowed instance types"
+  }
+}
+
+variable "bastion_host_ami" {
+  description = "AMI for ec2 instance"
+  type = string
+  default = "ami-0593d733c2fc5bd2e" # Amazon Linux 2 AMI
+
+}
+
+# Set with: export TF_VAR_ansible_password='...'
+# Later, replace with a Secrets Manager lookup.
+variable "ansible_password" {
+  description = "Password for the ansible user on the instance (optional)"
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
+
 

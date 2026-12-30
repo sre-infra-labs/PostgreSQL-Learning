@@ -42,6 +42,12 @@ provider "aws" {
   skip_requesting_account_id  = true
   s3_use_path_style           = true
 
+  default_tags {
+    tags = {
+      Owner = var.owner_email
+    }
+  }
+
   endpoints {
     s3               = var.endpoint
     sqs              = var.endpoint
