@@ -227,6 +227,15 @@ cd /tmp/aws/tf
 terraform destroy        # type "yes" to delete
 ```
 
+## Ansible Playbook
+
+```bash
+cd /stale-storage/GitHub/PostgreSQL-Learning/aws-rds-aurora/basics/sec4--setup-aurora-db-instance
+
+# run playbook
+ansible-playbook playbook-configure-bastion-host.yml
+```
+
 
 
 
