@@ -1,0 +1,22 @@
+---
+# listen_addresses and pg_hba.conf changes need a full restart, not a reload
+- name: restart postgresql (aws)
+  ansible.builtin.systemd_service:
+    name: "{{ pg_service_name }}"
+    state: restarted
+
+- name: restart postgresql (floci)
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - postgres
+      - --
+      - "{{ pg_bin_dir }}/pg_ctl"
+      - -D
+      - "{{ pg_data_dir }}"
+      - -m
+      - fast
+      - -l
+      - "/var/log/postgresql/postgresql-{{ pg_major_version }}.log"
+      - restart

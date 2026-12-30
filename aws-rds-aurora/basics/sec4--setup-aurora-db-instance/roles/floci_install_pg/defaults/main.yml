@@ -1,0 +1,10 @@
+---
+# floci emulator: no systemd, so PostgreSQL is started directly with pg_ctl
+pg_data_dir: "/var/lib/pgsql/{{ pg_major_version }}/data"
+pg_log_dir: /var/log/postgresql
+pg_log_file: "{{ pg_log_dir }}/postgresql-{{ pg_major_version }}.log"
+
+pg_initdb_bin: initdb
+pg_ctl_bin: pg_ctl
+pg_socket_dir: /var/run/postgresql
+mode_dir_socket: "0775"

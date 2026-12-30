@@ -1,0 +1,49 @@
+---
+# Tools for the Amazon RDS / Aurora PostgreSQL labs, from
+# https://github.com/acloudfan/Amazon-RDS-Aurora-Postgres-v1
+# The upstream install script uses amazon-linux-extras and PostgreSQL 14, which do not exist
+# on Amazon Linux 2023, so the packages here follow psql_version instead.
+
+aws_region: ap-south-1
+
+# ---- OS user and file modes ----
+ec2_user: ec2-user
+mode_exec_add: "u+x"
+mode_preserve: preserve
+
+# Login user that owns the tools. Real AWS uses ec2-user; floci runs as root.
+tools_user: "{{ 'root' if floci_active | bool else 'ec2-user' }}"
+tools_home: "{{ '/root' if tools_user == 'root' else '/home/' ~ tools_user }}"
+
+tools_repo_url: https://github.com/acloudfan/Amazon-RDS-Aurora-Postgres-v1.git
+tools_repo_dir: "{{ tools_home }}/Amazon-RDS-Aurora-Postgres-v1"
+
+# Versions come from vars/dba_vars.yaml (psql_version, git_version, jq_version).
+# An empty version installs the latest package available in the dnf repo.
+tools_packages:
+  - "{{ 'git-' ~ git_version if git_version else 'git' }}"
+  - "postgresql{{ psql_version }}"            # psql
+  - "postgresql{{ psql_version }}-contrib"    # pgbench
+  - "{{ 'jq-' ~ jq_version if jq_version else 'jq' }}"
+
+# ---- lab tool layout and checks ----
+tools_bin_dir_name: bin
+tools_cfn_dir_name: cloudformation
+tools_pgbench_dir_name: pgbench
+tools_cfn_source_dirs:
+  - vpc
+  - replicas
+  - cluster-basic
+tools_cfn_pattern: "*.yml"
+tools_check_commands:
+  - psql --version
+  - pgbench --version
+  - jq --version
+tools_bashrc_name: .bashrc
+tools_bashrc_region_marker: "^export AWS_DEFAULT_REGION="
+tools_setup_env_cmd: "./{{ tools_bin_dir_name }}/setup-env.sh"
+tools_source_hint: "Run 'source ~/.bashrc' in your login shell before using psql (psql: could not connect to server otherwise)."
+
+# setup-env.sh (upstream) writes to /home/ec2-user/.bashrc and needs the RDS cluster
+# named in PG_CLUSTER_ID to exist. It only runs for ec2-user and only once.
+run_setup_env: true

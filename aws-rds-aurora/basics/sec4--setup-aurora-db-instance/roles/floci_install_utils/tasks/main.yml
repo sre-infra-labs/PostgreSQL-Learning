@@ -1,0 +1,36 @@
+---
+- name: Install common utilities and editors
+  ansible.builtin.dnf:
+    name: "{{ utils_packages }}"
+    state: present
+    # AL2023 ships curl-minimal, which conflicts with the full curl package
+    allowerasing: true
+
+- name: Check whether AWS CLI is already installed
+  ansible.builtin.command: aws --version
+  register: aws_cli_check
+  failed_when: false
+  changed_when: false
+
+# Official AWS installer. --system installs to /usr/local/aws-cli with the
+# 'aws' command linked in /usr/local/bin, so every user gets it.
+- name: Install AWS CLI v2 system-wide with the official installer
+  ansible.builtin.shell: |
+    set -o pipefail
+    curl -fsSL {{ aws_cli_install_url }} | sudo bash -s -- {{ aws_cli_install_args }}
+  args:
+    executable: /bin/bash
+  when: aws_cli_check.rc != 0
+
+- name: Verify AWS CLI
+  ansible.builtin.command: aws --version
+  register: aws_cli_version
+  changed_when: false
+
+- name: Show AWS CLI version
+  ansible.builtin.debug:
+    msg: "{{ aws_cli_version.stdout }}"
+
+- name: Install binaries from git repo releases
+  ansible.builtin.include_tasks: git-repo-packages.yml
+  when: git_repo_packages | default([]) | length > 0

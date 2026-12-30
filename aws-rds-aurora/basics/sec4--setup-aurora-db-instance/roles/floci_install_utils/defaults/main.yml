@@ -1,0 +1,46 @@
+---
+# Packages that Amazon Linux 2023 normally ships with. Installed explicitly so
+# a minimal floci image gets the same base as a full AL2023 instance.
+utils_base_packages:
+  - tar
+  - gzip
+  - bzip2
+  - xz
+  - zip
+  - unzip
+  - findutils
+  - which
+  - less
+  - procps-ng        # ps, top, free
+  - iproute          # ip, ss
+  - sudo
+  - util-linux       # mount, lsblk, blkid
+  - e2fsprogs        # mkfs.ext4, e2fsck (needed to format an attached EBS volume)
+  - groff            # reading help documents
+  - mandoc           # for man command
+  - iputils          # ping
+
+# Extra utilities requested for day-to-day work on the instance
+utils_extra_packages:
+  - nano
+  - vim-enhanced     # provides the 'vim' command on AL2023
+  - curl             # replaces curl-minimal, which ships on AL2023
+  - openssh-clients  # provides scp, ssh, ssh-keygen
+
+utils_packages: "{{ utils_base_packages + utils_extra_packages }}"
+
+git_repo_packages:
+  - name: bat
+    git_repo: https://github.com/sharkdp/bat/releases
+
+# ---- AWS CLI and GitHub release installs ----
+aws_cli_install_url: https://awscli.amazonaws.com/v2/install.sh
+aws_cli_install_args: "--system"
+bin_install_dir: /usr/local/bin
+github_api_base: https://api.github.com/repos
+github_accept_header: application/vnd.github+json
+github_url_prefix_regex: '^https://github[.]com/'
+github_releases_suffix_regex: '/releases.*$'
+release_tag_prefix_regex: '^v'
+git_tmp_prefix: git-repo-packages-
+git_asset_default_tail: "-.*-{{ ansible_architecture }}-unknown-linux-musl[.]tar[.]gz$"

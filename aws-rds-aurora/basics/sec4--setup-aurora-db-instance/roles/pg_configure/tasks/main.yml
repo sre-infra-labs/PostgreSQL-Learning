@@ -1,0 +1,104 @@
+---
+# Read the password from the control node and fail early if it is missing
+- name: Read postgres password from the control node environment
+  ansible.builtin.set_fact:
+    pg_password: "{{ lookup('env', pg_password_env_var) }}"
+  no_log: true
+
+- name: Fail if the password environment variable is not set
+  ansible.builtin.assert:
+    that:
+      - pg_password | length > 0
+    fail_msg: "{{ pg_password_env_var }} is not set on the control node"
+    quiet: true
+  no_log: true
+
+# .pgpass format: backslash and colon must be escaped
+- name: Escape password for .pgpass format
+  ansible.builtin.set_fact:
+    pg_password_escaped: "{{ pg_password | replace(pgpass_escape_backslash_from, pgpass_escape_backslash_to) | replace(pgpass_escape_colon_from, pgpass_escape_colon_to) }}"
+  no_log: true
+
+- name: Get postgres user home directory
+  ansible.builtin.getent:
+    database: "{{ pg_passwd_db }}"
+    key: "{{ pg_user }}"
+
+- name: Set postgres home directory fact
+  ansible.builtin.set_fact:
+    pg_home: "{{ getent_passwd[pg_user][pg_home_field_index] }}"
+
+# Listen on all interfaces
+- name: Listen on all addresses
+  ansible.builtin.lineinfile:
+    path: "{{ pg_data_dir }}/{{ pg_conf_name }}"
+    regexp: "{{ pg_listen_regexp }}"
+    line: "{{ pg_listen_line }}"
+  notify: "{{ pg_restart_handler }}"
+
+- name: Use scram-sha-256 password encryption
+  ansible.builtin.lineinfile:
+    path: "{{ pg_data_dir }}/{{ pg_conf_name }}"
+    regexp: "{{ pg_scram_regexp }}"
+    line: "{{ pg_scram_line }}"
+  notify: "{{ pg_restart_handler }}"
+
+# Put the TCP rules first: pg_hba.conf uses the first matching line,
+# and the default 127.0.0.1 / ::1 lines are 'trust'.
+- name: Allow all TCP connections with scram-sha-256
+  ansible.builtin.blockinfile:
+    path: "{{ pg_data_dir }}/{{ pg_hba_name }}"
+    marker: "{{ pg_hba_marker }}"
+    insertbefore: BOF
+    block: "{{ pg_hba_tcp_block }}"
+  notify: "{{ pg_restart_handler }}"
+
+- name: Restart PostgreSQL if configuration changed
+  ansible.builtin.meta: flush_handlers
+
+# Password is passed as a psql variable so quoting is handled by psql.
+# The statement goes through stdin: psql does not interpolate :'var' inside -c.
+- name: Set password for postgres user
+  ansible.builtin.command:
+    argv:
+      - "{{ runuser_cmd }}"
+      - -u
+      - "{{ pg_user }}"
+      - --
+      - "{{ pg_bin_dir }}/{{ pg_psql_bin }}"
+      - -v
+      - "{{ pg_psql_on_error }}"
+      - -v
+      - "{{ pg_psql_var_name }}={{ pg_password }}"
+    stdin: "{{ pg_alter_password_sql }}"
+  no_log: true
+  changed_when: true
+
+# ~/.pgpass: escape backslash and colon as the format requires
+- name: Write ~/.pgpass for postgres user
+  ansible.builtin.copy:
+    dest: "{{ pg_home }}/{{ pg_pgpass_name }}"
+    content: "{{ pg_pgpass_line }}"
+    owner: "{{ pg_user }}"
+    group: "{{ pg_user }}"
+    mode: "{{ mode_file_private }}"
+  no_log: true
+
+- name: Verify TCP login as postgres with scram-sha-256
+  ansible.builtin.command:
+    argv:
+      - "{{ runuser_cmd }}"
+      - -u
+      - "{{ pg_user }}"
+      - --
+      - "{{ pg_bin_dir }}/{{ pg_psql_bin }}"
+      - -h
+      - "{{ loopback_host }}"
+      - -tAc
+      - "{{ pg_tcp_check_sql }}"
+  register: pg_tcp_check
+  changed_when: false
+
+- name: Show TCP login result
+  ansible.builtin.debug:
+    msg: "{{ pg_tcp_check.stdout }}"

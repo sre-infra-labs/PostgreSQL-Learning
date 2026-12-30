@@ -1,0 +1,116 @@
+---
+# Installs binaries published as .tar.gz assets on a GitHub releases page.
+# Each git_repo_packages entry needs:
+#   name      - binary name; it is installed as {{ bin_install_dir }}/<name>
+#   git_repo  - the repo's releases URL, e.g. https://github.com/sharkdp/bat/releases
+# Optional:
+#   asset_pattern - regex the release asset name must match
+#                   (default: <name>{{ git_asset_default_tail }})
+# Static values (URLs, regexes, modes, paths) are in vars/dba_vars.yaml.
+
+- name: Create a temporary working directory
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: "{{ git_tmp_prefix }}"
+  register: git_tmp
+
+- name: Get the latest release metadata from GitHub
+  ansible.builtin.uri:
+    url: "{{ github_api_base }}/{{ item.git_repo | regex_replace(github_url_prefix_regex, '') | regex_replace(github_releases_suffix_regex, '') }}/releases/latest"
+    headers:
+      Accept: "{{ github_accept_header }}"
+  loop: "{{ git_repo_packages }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: git_release
+
+- name: Check the installed version of each binary
+  ansible.builtin.command: "{{ item.name }} --version"
+  loop: "{{ git_repo_packages }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: git_installed
+  failed_when: false
+  changed_when: false
+
+# Each item is [package, release result, installed-version result]
+- name: Pair each package with its release and installed version
+  ansible.builtin.set_fact:
+    git_repo_items: "{{ git_repo_packages | zip(git_release.results, git_installed.results) | list }}"
+
+- name: Download the release archive for each missing or outdated binary
+  ansible.builtin.get_url:
+    url: "{{ asset.browser_download_url }}"
+    dest: "{{ git_tmp.path }}/{{ asset.name }}"
+  vars:
+    asset: "{{ item[1].json.assets | selectattr('name', 'match', item[0].asset_pattern | default(item[0].name ~ git_asset_default_tail)) | first }}"
+  loop: "{{ git_repo_items }}"
+  loop_control:
+    label: "{{ item[0].name }}"
+  when: (item[1].json.tag_name | regex_replace(release_tag_prefix_regex, '')) not in item[2].stdout
+
+- name: Extract the release archive for each missing or outdated binary
+  ansible.builtin.unarchive:
+    src: "{{ git_tmp.path }}/{{ asset.name }}"
+    dest: "{{ git_tmp.path }}"
+    remote_src: true
+  vars:
+    asset: "{{ item[1].json.assets | selectattr('name', 'match', item[0].asset_pattern | default(item[0].name ~ git_asset_default_tail)) | first }}"
+  loop: "{{ git_repo_items }}"
+  loop_control:
+    label: "{{ item[0].name }}"
+  when: (item[1].json.tag_name | regex_replace(release_tag_prefix_regex, '')) not in item[2].stdout
+
+- name: Locate each binary in the extracted files
+  ansible.builtin.find:
+    paths: "{{ git_tmp.path }}"
+    patterns: "{{ item[0].name }}"
+    recurse: true
+    file_type: file
+  loop: "{{ git_repo_items }}"
+  loop_control:
+    label: "{{ item[0].name }}"
+  register: git_found
+  when: (item[1].json.tag_name | regex_replace(release_tag_prefix_regex, '')) not in item[2].stdout
+
+- name: Fail if a binary is missing from its release archive
+  ansible.builtin.assert:
+    that:
+      - item.files | length > 0
+    fail_msg: "{{ item.item[0].name }} was not found in its release archive"
+    quiet: true
+  loop: "{{ git_found.results }}"
+  loop_control:
+    label: "{{ item.item[0].name }}"
+  when: item.skipped is not defined
+
+- name: Install each binary into the bin install directory
+  ansible.builtin.copy:
+    src: "{{ item.files[0].path }}"
+    dest: "{{ bin_install_dir }}/{{ item.item[0].name }}"
+    mode: "{{ mode_binary }}"
+    remote_src: true
+  loop: "{{ git_found.results }}"
+  loop_control:
+    label: "{{ item.item[0].name }}"
+  when: item.skipped is not defined
+
+- name: Remove the temporary working directory
+  ansible.builtin.file:
+    path: "{{ git_tmp.path }}"
+    state: absent
+
+- name: Show the installed version of each binary
+  ansible.builtin.command: "{{ item[0].name }} --version"
+  loop: "{{ git_repo_items }}"
+  loop_control:
+    label: "{{ item[0].name }}"
+  register: git_versions
+  changed_when: false
+
+- name: Print the versions
+  ansible.builtin.debug:
+    msg: "{{ item.stdout }}"
+  loop: "{{ git_versions.results }}"
+  loop_control:
+    label: "{{ item.item[0].name }}"

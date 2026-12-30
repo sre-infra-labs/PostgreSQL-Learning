@@ -1,0 +1,32 @@
+---
+pg_data_dir: "/var/lib/pgsql/{{ pg_major_version }}/data"
+pg_service_name: postgresql
+
+# Name of the control-node environment variable holding the postgres password
+pg_password_env_var: TF_VAR_my_password
+
+# ---- PostgreSQL configuration ----
+mode_file_private: "0600"
+pg_passwd_db: passwd
+pg_home_field_index: 4
+pg_conf_name: postgresql.conf
+pg_hba_name: pg_hba.conf
+pg_listen_regexp: "^#?\\s*listen_addresses\\s*="
+pg_listen_line: "listen_addresses = '*'"
+pg_scram_regexp: "^#?\\s*password_encryption\\s*="
+pg_scram_line: "password_encryption = 'scram-sha-256'"
+pg_hba_marker: "# {mark} ANSIBLE MANAGED: TCP scram-sha-256"
+pg_hba_tcp_block: |
+  host    all    all    0.0.0.0/0    scram-sha-256
+  host    all    all    ::/0         scram-sha-256
+pg_restart_handler: "{{ 'restart postgresql (floci)' if floci_active | bool else 'restart postgresql (aws)' }}"
+pg_pgpass_name: .pgpass
+pg_pgpass_line: "*:*:*:{{ pg_user }}:{{ pg_password_escaped }}\n"
+pgpass_escape_backslash_from: '\'
+pgpass_escape_backslash_to: '\\'
+pgpass_escape_colon_from: ':'
+pgpass_escape_colon_to: '\:'
+pg_psql_var_name: pw
+pg_psql_on_error: "ON_ERROR_STOP=1"
+pg_alter_password_sql: "ALTER USER {{ pg_user }} PASSWORD :'{{ pg_psql_var_name }}';"
+pg_tcp_check_sql: "select 'tcp login ok';"

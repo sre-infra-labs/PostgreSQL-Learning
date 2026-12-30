@@ -1,0 +1,28 @@
+---
+# Playbook-wide values, loaded by the playbook with vars_files.
+# Keep here only values that change often or are used by two or more roles.
+# Values used by a single role live in that role's defaults/main.yml.
+
+# ---- tool versions (change often) ----
+# Set to pin, or leave empty to install the latest version in the dnf repo.
+psql_version: "19"   # PostgreSQL major version; installs psql and pgbench (postgresql<ver>, postgresql<ver>-contrib)
+git_version: ""      # e.g. "2.47.1"; empty = latest
+jq_version: ""       # e.g. "1.7.1"; empty = latest
+
+# ---- file modes (shared) ----
+mode_dir: "0755"
+mode_dir_private: "0700"
+mode_file: "0644"
+mode_binary: "0755"
+
+# ---- OS users and commands (shared) ----
+pg_user: postgres
+runuser_cmd: runuser
+loopback_host: 127.0.0.1
+
+# ---- PostgreSQL install and checks (shared by aws_install_pg, floci_install_pg) ----
+pg_server_package: "postgresql{{ pg_major_version }}-server"
+pg_rpm_files_cmd: "rpm -ql {{ pg_server_package }}"
+pg_bin_initdb_regex: '.*/initdb$'
+pg_version_sql: "select version();"
+pg_psql_bin: psql

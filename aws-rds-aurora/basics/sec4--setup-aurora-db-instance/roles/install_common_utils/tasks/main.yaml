@@ -1,0 +1,115 @@
+---
+# Steps from the "Setup tools on VM/Bastion Host (Linux)" guide.
+# Static values are in vars/dba_vars.yaml.
+
+- name: Install git, psql, pgbench and jq
+  ansible.builtin.dnf:
+    name: "{{ tools_packages }}"
+    state: present
+
+- name: Clone the Aurora PostgreSQL lab repository
+  ansible.builtin.git:
+    repo: "{{ tools_repo_url }}"
+    dest: "{{ tools_repo_dir }}"
+    update: false
+  become: true
+  become_user: "{{ tools_user }}"
+
+- name: Create the cloudformation directory
+  ansible.builtin.file:
+    path: "{{ tools_home }}/{{ tools_cfn_dir_name }}"
+    state: directory
+    mode: "{{ mode_dir }}"
+  become: true
+  become_user: "{{ tools_user }}"
+
+- name: Copy bin directory
+  ansible.builtin.copy:
+    src: "{{ tools_repo_dir }}/{{ tools_bin_dir_name }}/"
+    dest: "{{ tools_home }}/{{ tools_bin_dir_name }}/"
+    remote_src: true
+    mode: "{{ mode_preserve }}"
+  become: true
+  become_user: "{{ tools_user }}"
+
+- name: Find CloudFormation templates in the lab source directories
+  ansible.builtin.find:
+    paths: "{{ tools_repo_dir }}/{{ item }}"
+    patterns: "{{ tools_cfn_pattern }}"
+  loop: "{{ tools_cfn_source_dirs }}"
+  loop_control:
+    label: "{{ item }}"
+  register: lab_templates
+
+- name: Copy CloudFormation templates
+  ansible.builtin.copy:
+    src: "{{ item.path }}"
+    dest: "{{ tools_home }}/{{ tools_cfn_dir_name }}/{{ item.path | basename }}"
+    remote_src: true
+    mode: "{{ mode_file }}"
+  loop: "{{ lab_templates.results | map(attribute='files') | flatten }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  become: true
+  become_user: "{{ tools_user }}"
+
+- name: Copy pgbench scripts (overwrite existing)
+  ansible.builtin.copy:
+    src: "{{ tools_repo_dir }}/{{ tools_pgbench_dir_name }}/"
+    dest: "{{ tools_home }}/{{ tools_pgbench_dir_name }}/"
+    remote_src: true
+    mode: "{{ mode_preserve }}"
+  become: true
+  become_user: "{{ tools_user }}"
+
+- name: Make bin scripts executable and own the copied files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    owner: "{{ tools_user }}"
+    group: "{{ tools_user }}"
+    mode: "{{ mode_exec_add }}"
+    recurse: true
+  loop:
+    - "{{ tools_home }}/{{ tools_bin_dir_name }}"
+    - "{{ tools_home }}/{{ tools_cfn_dir_name }}"
+    - "{{ tools_home }}/{{ tools_pgbench_dir_name }}"
+  become: true
+
+- name: Validate psql, pgbench and jq
+  ansible.builtin.command: "{{ item }}"
+  loop: "{{ tools_check_commands }}"
+  register: tool_versions
+  changed_when: false
+  become: true
+  become_user: "{{ tools_user }}"
+
+- name: Show tool versions
+  ansible.builtin.debug:
+    msg: "{{ item.stdout }}"
+  loop: "{{ tool_versions.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# Only add the variables once: setup-env.sh appends to .bashrc on every run.
+- name: Check whether setup-env.sh has already written to .bashrc
+  ansible.builtin.command: "grep -q '{{ tools_bashrc_region_marker }}' {{ tools_home }}/{{ tools_bashrc_name }}"
+  register: bashrc_check
+  failed_when: false
+  changed_when: false
+  become: true
+  become_user: "{{ tools_user }}"
+
+- name: Set up environment variables in .bashrc (setup-env.sh)
+  ansible.builtin.command: "{{ tools_setup_env_cmd }} {{ aws_region }}"
+  args:
+    chdir: "{{ tools_home }}"
+  when:
+    - run_setup_env | bool
+    - tools_user == ec2_user
+    - bashrc_check.rc != 0
+  become: true
+  become_user: "{{ tools_user }}"
+
+- name: Remind to source .bashrc in an interactive shell
+  ansible.builtin.debug:
+    msg: "{{ tools_source_hint }}"

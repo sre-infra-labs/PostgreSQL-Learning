@@ -1,0 +1,69 @@
+---
+# Install Tools on the EC2 instance.
+# Picks the role from floci_active (set in hosts.yaml):
+#   floci_active: true  -> aws_floci_role
+#   floci_active: false -> aws_role
+- name: Customize EC2 Bastion Host
+  hosts: pg_servers
+  gather_facts: false
+
+  vars_files:
+    - vars/dba_vars.yaml
+
+  tasks:
+    # Try the ansible user with sudo first
+    - name: Check the ansible user can log in and use sudo
+      ansible.builtin.command: id -u
+      changed_when: false
+      ignore_unreachable: true
+      ignore_errors: true
+      register: probe_ansible
+
+    - name: Fall back to the default login user when ansible is not usable
+      ansible.builtin.set_fact:
+        ansible_user: "{{ fallback_user }}"
+        ansible_become: "{{ fallback_become }}"
+      when: (probe_ansible.failed | default(false)) or (probe_ansible.unreachable | default(false))
+
+    # meta tasks do not accept 'when', so this runs every time; it only closes the probe connection
+    - name: Reset connection so the chosen user takes effect
+      ansible.builtin.meta: reset_connection
+
+    - name: Gather facts as the user that will be used
+      ansible.builtin.setup:
+
+    - name: Install Utilities (floci emulator)
+      ansible.builtin.include_role:
+        name: floci_install_utils
+      when: floci_active | bool
+
+    - name: Install Common Utilities
+      ansible.builtin.include_role:
+        name: install_common_utils
+
+    # - name: Install PostgreSQL (real AWS)
+    #   ansible.builtin.include_role:
+    #     name: aws_install_pg
+    #   when: not (floci_active | bool)
+
+    # - name: Install PostgreSQL (floci emulator)
+    #   ansible.builtin.include_role:
+    #     name: floci_install_pg
+    #   when: floci_active | bool
+
+    # - name: Configure PostgreSQL (listen, pg_hba, postgres password, .pgpass)
+    #   ansible.builtin.include_role:
+    #     name: pg_configure
+
+    - name: Final Tasks (floci emulator)
+      ansible.builtin.include_role:
+        name: floci_final_step
+      when: floci_active | bool
+
+    # Password is not printed; export it from TF_VAR_my_password or type it at the prompt
+    - name: Show psql command to connect from this machine
+      ansible.builtin.debug:
+        msg:
+          - "Connect with (password from TF_VAR_my_password or the prompt):"
+          - "PGPASSWORD=\"$TF_VAR_my_password\" psql -h {{ ansible_host }} -p 5432 -U postgres -d postgres"
+
