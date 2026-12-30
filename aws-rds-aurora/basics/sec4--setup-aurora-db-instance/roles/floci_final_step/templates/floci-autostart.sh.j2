@@ -5,15 +5,11 @@
 # has no init system, so this script is the init for the services it runs.
 # Safe to run many times: each service is started only when it is not already running.
 #
-# Services: sshd, then PostgreSQL {{ pg_major_version }} (data: {{ pg_data_dir }}).
+# Services: sshd.
 # Log: {{ floci_autostart_log }}
 
 set -u
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-
-PG_BIN="{{ floci_pg_bin_dir }}"
-PG_DATA="{{ pg_data_dir }}"
-PG_LOG="{{ pg_log_file }}"
 
 # Every message goes to the log file and to stdout (Ansible reads stdout).
 log() {
@@ -40,26 +36,8 @@ start_sshd() {
   fi
 }
 
-start_postgres() {
-  # The socket directory is normally created by systemd; recreate it on every start.
-  install -d -m 0775 -o postgres -g postgres /var/run/postgresql
-  install -d -m 0755 -o postgres -g postgres "$(dirname "$PG_LOG")"
-
-  if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PG_DATA" status >/dev/null 2>&1; then
-    log "postgresql: already running"
-    return 0
-  fi
-  if runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PG_DATA" -l "$PG_LOG" -w -t 60 start >/dev/null 2>&1; then
-    log "postgresql: started"
-  else
-    log "postgresql: FAILED to start (see $PG_LOG)"
-    return 1
-  fi
-}
-
 rc=0
 start_sshd || rc=1
-start_postgres || rc=1
 
 log "floci-autostart: done (exit $rc)"
 exit "$rc"

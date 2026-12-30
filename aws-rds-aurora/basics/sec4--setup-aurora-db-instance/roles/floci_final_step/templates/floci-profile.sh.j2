@@ -1,5 +1,5 @@
 # Managed by Ansible (role floci_final_step).
-# Starts sshd and PostgreSQL in the floci container if they are not running.
+# Starts sshd in the floci container if it is not running.
 # Runs in the background so the login shell is not delayed.
 if [ -x {{ floci_autostart_script }} ]; then
   ({{ floci_autostart_script }} >/dev/null 2>&1 &)

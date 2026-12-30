@@ -2,30 +2,18 @@
 # floci_final_step: make the services of the floci "EC2 instance" survive a container restart.
 #
 # The floci instance is a Docker container whose PID 1 is `tail -f /dev/null`.
-# There is no systemd, so nothing starts sshd or PostgreSQL when the container starts.
+# There is no systemd, so nothing starts sshd when the container starts.
 # This role installs one idempotent script inside the container that starts them all,
 # and runs it now.
 
 floci_autostart_script: /usr/local/sbin/floci-autostart.sh
 floci_autostart_log: /var/log/floci-autostart.log
 
-# Same values as the floci_install_pg role; the role defaults are not visible to other roles.
-pg_major_version: 17
-pg_data_dir: "/var/lib/pgsql/{{ pg_major_version }}/data"
-pg_log_file: "/var/log/postgresql/postgresql-{{ pg_major_version }}.log"
-
-# Set by the floci_install_pg role (directory that contains initdb and pg_ctl).
-# Fallback is used only when the fact is missing.
-floci_pg_bin_dir: "{{ pg_bin_dir | default('/usr/bin') }}"
-
-# Ports the verify step waits for
+# Port the verify step waits for
 floci_ssh_port: 22
-floci_pg_port: 5432
 
 # ---- floci autostart checks ----
 root_user: root
 floci_profile_script: /etc/profile.d/floci-autostart.sh
 autostart_started_marker: started
 wait_sshd_timeout: 30
-wait_pg_timeout: 60
-pg_final_check_sql: "select 'postgres ok';"
