@@ -28,14 +28,10 @@ flowchart LR
 ## Setup Tasks
 
 1. Setup the bastion host using Terraform/CFT
-2. Install tools on EC2 instance
-   - git client
-   - psql
-   - pgbench
-   - jq
-   - nano
-   - vim
-3. Setup environment for testing (~/.bashrc)
+2. Configure EC2 instance using ansible playbook
+   - install tools
+   - configure environment variables in ~/.custom_vars
+   - setup ~/.pgpass file
 4. Test the setup by connecting to the cluster
 
 ## Cloudformation
