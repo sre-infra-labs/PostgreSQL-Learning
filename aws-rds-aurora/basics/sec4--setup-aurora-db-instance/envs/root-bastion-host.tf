@@ -64,7 +64,7 @@ locals {
 }
 
 resource "terraform_data" "update_ansible_hosts" {
-  triggers_replace = [local.ansible_host_ip, local.is_emulator_active, data.aws_rds_cluster.this.endpoint, data.aws_rds_cluster.this.port]
+  triggers_replace = [local.ansible_host_ip, local.is_emulator_active, data.aws_rds_cluster.this.endpoint, data.aws_rds_cluster.this.port, data.aws_rds_cluster.this.reader_endpoint, data.aws_rds_cluster.this.cluster_identifier, var.region]
 
   # Fail the apply when floci gave the instance a loopback public IP (see above).
   lifecycle {
@@ -81,7 +81,10 @@ resource "terraform_data" "update_ansible_hosts" {
       sed -i -E 's/^([[:space:]]*ansible_host:).*/\1 ${local.ansible_host_ip}/' hosts.yml && \
       sed -i -E 's/^([[:space:]]*floci_active:).*/\1 ${local.is_emulator_active}/' hosts.yml && \
       sed -i -E 's/^([[:space:]]*ssh_command:.*@)[0-9.]+/\1${local.ansible_host_ip}/' hosts.yml && \
-      sed -i -E 's/^([[:space:]]*psql_command:.*-h )[^ ]+ -p [0-9]+/\1${data.aws_rds_cluster.this.endpoint} -p ${data.aws_rds_cluster.this.port}/' hosts.yml
+      sed -i -E 's/^([[:space:]]*psql_command:.*-h )[^ ]+ -p [0-9]+/\1${data.aws_rds_cluster.this.endpoint} -p ${data.aws_rds_cluster.this.port}/' hosts.yml && \
+      sed -i -E 's/^([[:space:]]*aws_region:).*/\1 ${var.region}/' hosts.yml && \
+      sed -i -E 's/^([[:space:]]*pg_cluster_id:).*/\1 ${data.aws_rds_cluster.this.cluster_identifier}/' hosts.yml && \
+      sed -i -E 's/^([[:space:]]*pg_reader_host:).*/\1 ${data.aws_rds_cluster.this.reader_endpoint}/' hosts.yml
     EOT
   }
 }

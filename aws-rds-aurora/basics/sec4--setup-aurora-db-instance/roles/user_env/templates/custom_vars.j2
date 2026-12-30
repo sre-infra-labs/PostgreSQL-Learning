@@ -1,0 +1,18 @@
+# Managed by the user_env role (ansible). Values come from terraform (hosts.yml) and the
+# control node environment. Edit the role or hosts.yml instead of this file.
+export {{ env_db_password_env_var }}={{ env_db_password | quote }}
+
+export AWS_DEFAULT_REGION={{ aws_region | quote }}
+export PG_CLUSTER_ID={{ pg_cluster_id | quote }}
+
+export PGWRITEREP={{ rds_endpoint | quote }}
+export PGREADEREP={{ pg_reader_host | quote }}
+export PGHOST={{ rds_endpoint | quote }}
+export PGPORT={{ rds_port | quote }}
+export PGUSER={{ rds_user | quote }}
+# Same master password as TF_VAR_db_master_password (not stored separately)
+export PGPASSWORD="${TF_VAR_db_master_password}"
+export PGDATABASE={{ rds_db | quote }}
+
+export NGINX_ROOT={{ env_nginx_root | quote }}
+export PGTOOLS_ROOT={{ env_pgtools_root | quote }}

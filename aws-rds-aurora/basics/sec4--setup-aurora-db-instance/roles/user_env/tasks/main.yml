@@ -29,10 +29,10 @@
     modification_time: preserve
     access_time: preserve
 
-- name: Write ~/.custom_vars with the master password export
-  ansible.builtin.copy:
+- name: Write ~/.custom_vars (password, region, PG connection and tool variables)
+  ansible.builtin.template:
+    src: custom_vars.j2
     dest: "{{ env_home }}/{{ env_custom_vars_name }}"
-    content: "export {{ env_db_password_env_var }}={{ env_db_password | quote }}\n"
     owner: "{{ env_user }}"
     group: "{{ env_user }}"
     mode: "{{ mode_file_private }}"

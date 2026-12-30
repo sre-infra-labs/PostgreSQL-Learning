@@ -12,3 +12,7 @@ env_db_password_env_var: TF_VAR_db_master_password
 
 # Aurora master user (db_master_username in envs/root-variables.tf)
 env_db_user: master
+
+# Directories of the PG tools that the instance environment points to
+env_nginx_root: "{{ env_home }}/nginx"
+env_pgtools_root: "{{ env_home }}/pgbench-tools"
