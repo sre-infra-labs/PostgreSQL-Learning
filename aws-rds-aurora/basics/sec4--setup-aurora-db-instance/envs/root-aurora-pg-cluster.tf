@@ -1,10 +1,3 @@
-# Reads the cluster back from the API, so outputs show the endpoint and port the platform reports
-# (floci reports port 7001 for the cluster; AWS reports the configured 5432).
-data "aws_rds_cluster" "this" {
-  cluster_identifier = aws_rds_cluster.this.cluster_identifier
-  depends_on         = [aws_rds_cluster_instance.primary]
-}
-
 data "aws_security_group" "db_existing" {
   vpc_id = data.aws_vpc.selected.id
 
@@ -57,3 +50,9 @@ resource "aws_rds_cluster_instance" "primary" {
   }
 }
 
+# Reads the cluster back from the API, so outputs show the endpoint and port the platform reports
+# (floci reports port 7001 for the cluster; AWS reports the configured 5432).
+data "aws_rds_cluster" "this" {
+  cluster_identifier = aws_rds_cluster.this.cluster_identifier
+  depends_on         = [aws_rds_cluster_instance.primary]
+}
