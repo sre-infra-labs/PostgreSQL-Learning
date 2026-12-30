@@ -1,0 +1,14 @@
+---
+# Login user whose home directory gets the files (ec2-user on AWS and floci)
+env_user: ec2-user
+env_home: "/home/{{ env_user }}"
+env_bashrc_name: .bashrc
+env_custom_vars_name: .custom_vars
+env_pgpass_name: .pgpass
+
+# Control-node environment variable holding the master password.
+# The same name is exported in ~/.custom_vars on the instance.
+env_db_password_env_var: TF_VAR_db_master_password
+
+# Aurora master user (db_master_username in envs/root-variables.tf)
+env_db_user: master

@@ -6,7 +6,6 @@ pg_service_name: postgresql
 pg_password_env_var: TF_VAR_my_password
 
 # ---- PostgreSQL configuration ----
-mode_file_private: "0600"
 pg_passwd_db: passwd
 pg_home_field_index: 4
 pg_conf_name: postgresql.conf
@@ -22,10 +21,6 @@ pg_hba_tcp_block: |
 pg_restart_handler: "{{ 'restart postgresql (floci)' if floci_active | bool else 'restart postgresql (aws)' }}"
 pg_pgpass_name: .pgpass
 pg_pgpass_line: "*:*:*:{{ pg_user }}:{{ pg_password_escaped }}\n"
-pgpass_escape_backslash_from: '\'
-pgpass_escape_backslash_to: '\\'
-pgpass_escape_colon_from: ':'
-pgpass_escape_colon_to: '\:'
 pg_psql_var_name: pw
 pg_psql_on_error: "ON_ERROR_STOP=1"
 pg_alter_password_sql: "ALTER USER {{ pg_user }} PASSWORD :'{{ pg_psql_var_name }}';"

@@ -3,7 +3,7 @@ output "db_cluster_id" {
 }
 
 output "cluster_endpoint" {
-  value = aws_rds_cluster.this.endpoint
+  value = data.aws_rds_cluster.this.endpoint
 }
 
 output "reader_endpoint" {
@@ -11,7 +11,7 @@ output "reader_endpoint" {
 }
 
 output "port" {
-  value = aws_rds_cluster.this.port
+  value = data.aws_rds_cluster.this.port
 }
 
 output "database_name" {
@@ -20,11 +20,6 @@ output "database_name" {
 
 output "db_username" {
   value = aws_rds_cluster.this.master_username
-}
-
-output "psql_command" {
-  description = "psql command to connect to the cluster endpoint (prompts for the password)"
-  value       = "psql -h ${aws_rds_cluster.this.endpoint} -p ${aws_rds_cluster.this.port} -U ${aws_rds_cluster.this.master_username} -d ${aws_rds_cluster.this.database_name}"
 }
 
 output "caller_identity" {
@@ -40,14 +35,14 @@ output "ec2_details" {
   value = module.ec2.ec2_details
 }
 
-output "ssh_connection" {
+output "ssh_connection_to_bastion_host" {
   description = "ssh connection command"
   value = " ssh ${local.ssh_user}@${local.ansible_host_ip} -i ~/.ssh/${local.ssh_key_filename} "
 }
 
-output "postgres_connection" {
-  description = "postgres connection command"
-  value = " PGPASSWORD=\"$TF_VAR_my_password\" psql -h ${local.ansible_host_ip} -p 5432 -U postgres -d postgres "
+output "psql_connection_to_postgres_from_within_bastion_host" {
+  description = "psql command to connect to the rds/aurora cluster endpoint"
+  value       = " PGPASSWORD=\"$TF_VAR_db_master_password\" psql -h ${data.aws_rds_cluster.this.endpoint} -p ${data.aws_rds_cluster.this.port} -U ${aws_rds_cluster.this.master_username} -d ${aws_rds_cluster.this.database_name}"
 }
 
 

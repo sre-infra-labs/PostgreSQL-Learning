@@ -3,17 +3,30 @@
 # Keep here only values that change often or are used by two or more roles.
 # Values used by a single role live in that role's defaults/main.yml.
 
+# aws related vars
+aws_region: ap-south-1
+
 # ---- tool versions (change often) ----
 # Set to pin, or leave empty to install the latest version in the dnf repo.
 psql_version: "19"   # PostgreSQL major version; installs psql and pgbench (postgresql<ver>, postgresql<ver>-contrib)
 git_version: ""      # e.g. "2.47.1"; empty = latest
 jq_version: ""       # e.g. "1.7.1"; empty = latest
 
+# ---- .pgpass escaping (pg_configure, user_env) ----
+pgpass_escape_backslash_from: '\'
+pgpass_escape_backslash_to: '\\'
+pgpass_escape_colon_from: ':'
+pgpass_escape_colon_to: '\:'
+
 # ---- file modes (shared) ----
 mode_dir: "0755"
 mode_dir_private: "0700"
 mode_file: "0644"
 mode_binary: "0755"
+mode_file_private: "0600"
+
+# ---- final access checks (playbook) ----
+aws_identity_cmd: "aws sts get-caller-identity --output json"
 
 # ---- OS users and commands (shared) ----
 pg_user: postgres

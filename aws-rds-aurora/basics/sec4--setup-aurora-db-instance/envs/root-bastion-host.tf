@@ -64,7 +64,7 @@ locals {
 }
 
 resource "terraform_data" "update_ansible_hosts" {
-  triggers_replace = [local.ansible_host_ip, local.is_emulator_active]
+  triggers_replace = [local.ansible_host_ip, local.is_emulator_active, data.aws_rds_cluster.this.endpoint, data.aws_rds_cluster.this.port]
 
   # Fail the apply when floci gave the instance a loopback public IP (see above).
   lifecycle {
@@ -74,13 +74,14 @@ resource "terraform_data" "update_ansible_hosts" {
     }
   }
 
-  # Sets the instance IP and floci_active (true on floci, false on AWS) in hosts.yml
+  # Sets the instance IP, floci_active (true on floci, false on AWS), and the RDS endpoint and port
+  # (as the API reports them) in hosts.yml.
   provisioner "local-exec" {
     command = <<-EOT
-      sed -i.bak -E 's/^([[:space:]]*ansible_host:).*/\1 ${local.ansible_host_ip}/' hosts.yml && \
-      sed -i.bak -E 's/^([[:space:]]*floci_active:).*/\1 ${local.is_emulator_active}/' hosts.yml && \
-      sed -i.bak -E 's/^([[:space:]]*ssh_command:.*@)[0-9.]+/\1${local.ansible_host_ip}/' hosts.yml && \
-      sed -i.bak -E 's/^([[:space:]]*psql_command:.*-h )[0-9.]+/\1${local.ansible_host_ip}/' hosts.yml
+      sed -i -E 's/^([[:space:]]*ansible_host:).*/\1 ${local.ansible_host_ip}/' hosts.yml && \
+      sed -i -E 's/^([[:space:]]*floci_active:).*/\1 ${local.is_emulator_active}/' hosts.yml && \
+      sed -i -E 's/^([[:space:]]*ssh_command:.*@)[0-9.]+/\1${local.ansible_host_ip}/' hosts.yml && \
+      sed -i -E 's/^([[:space:]]*psql_command:.*-h )[^ ]+ -p [0-9]+/\1${data.aws_rds_cluster.this.endpoint} -p ${data.aws_rds_cluster.this.port}/' hosts.yml
     EOT
   }
 }

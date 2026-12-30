@@ -4,8 +4,6 @@
 # The upstream install script uses amazon-linux-extras and PostgreSQL 14, which do not exist
 # on Amazon Linux 2023, so the packages here follow psql_version instead.
 
-aws_region: ap-south-1
-
 # ---- OS user and file modes ----
 ec2_user: ec2-user
 mode_exec_add: "u+x"

@@ -11,8 +11,8 @@
     - vars/dba_vars.yml
 
   tasks:
-    # Try the ansible user with sudo first
-    - name: Check the ansible user can log in and use sudo
+    # Try ec2-user with sudo first
+    - name: Check ec2-user can log in and use sudo
       ansible.builtin.command: id -u
       changed_when: false
       ignore_unreachable: true
@@ -41,6 +41,11 @@
       ansible.builtin.include_role:
         name: install_common_utils
 
+    # ~/.bashrc, ~/.custom_vars (TF_VAR_db_master_password) and ~/.pgpass for ec2-user
+    - name: Set up ec2-user environment (.bashrc, .custom_vars, .pgpass)
+      ansible.builtin.include_role:
+        name: user_env
+
     # - name: Install PostgreSQL (real AWS)
     #   ansible.builtin.include_role:
     #     name: aws_install_pg
@@ -60,10 +65,43 @@
         name: floci_final_step
       when: floci_active | bool
 
-    # Password is not printed; export it from TF_VAR_my_password or type it at the prompt
-    - name: Show psql command to connect from this machine
+    # The RDS/Aurora endpoint is reachable from inside the VPC, so run psql on the bastion host.
+    # The password is not printed; ~/.custom_vars and ~/.pgpass on the bastion supply it.
+    - name: Show psql command to run on the bastion host (RDS/Aurora cluster)
+      ansible.builtin.debug:
+        msg: "{{ _psql_msg | string_to_array }}"
+      vars:
+        _psql_msg: |
+          On the bastion host, run (password comes from ~/.pgpass and ~/.custom_vars):
+          PGPASSWORD="$TF_VAR_db_master_password" psql -h {{ rds_endpoint }} -p {{ rds_port }} -U {{ rds_user }} -d {{ rds_db }}
+
+    # SSH tunnel from this machine to RDS/Aurora through the bastion; local port 5433
+    - name: Show SSH tunnel to RDS/Aurora and psql through it
+      ansible.builtin.debug:
+        msg: "{{ _tunnel_msg | string_to_array }}"
+      vars:
+        _tunnel_msg: |
+          SSH tunnel from this machine (keep it running):
+          ssh -N -L 5433:{{ rds_endpoint }}:{{ rds_port }} {{ bastion_ssh_target }} -i {{ bastion_ssh_key }}
+          Then in another terminal:
+          PGPASSWORD="$TF_VAR_db_master_password" psql -h localhost -p 5433 -U {{ rds_user }} -d {{ rds_db }}
+
+    # Confirms which identity the instance profile gives the AWS CLI on the host.
+    # Runs in a login shell so /etc/profile.d/floci.sh (floci only) sets the endpoint;
+    # without it the CLI reaches real AWS with floci's fake credentials.
+    - name: Check EC2 instance profile identity (aws sts get-caller-identity)
+      ansible.builtin.command:
+        argv:
+          - bash
+          - -lc
+          - "{{ aws_identity_cmd }}"
+      register: aws_identity
+      changed_when: false
+
+    - name: Show SSH command and AWS identity check
       ansible.builtin.debug:
         msg:
-          - "Connect with (password from TF_VAR_my_password or the prompt):"
-          - "PGPASSWORD=\"$TF_VAR_my_password\" psql -h {{ ansible_host }} -p 5432 -U postgres -d postgres"
+          - "SSH from this machine: {{ ssh_command }}"
+          - "AWS identity check (run on the instance): {{ aws_identity_cmd }}"
+          - "{{ aws_identity.stdout }}"
 

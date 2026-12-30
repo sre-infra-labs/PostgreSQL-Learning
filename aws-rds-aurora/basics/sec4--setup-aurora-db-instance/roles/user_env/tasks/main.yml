@@ -1,0 +1,54 @@
+---
+# Read the master password from the control node and fail early if it is missing
+- name: Read master password from the control node environment
+  ansible.builtin.set_fact:
+    env_db_password: "{{ lookup('env', env_db_password_env_var) }}"
+  no_log: true
+
+- name: Fail if the master password environment variable is not set
+  ansible.builtin.assert:
+    that:
+      - env_db_password | length > 0
+    fail_msg: "{{ env_db_password_env_var }} is not set on the control node"
+    quiet: true
+  no_log: true
+
+# .pgpass format: backslash and colon must be escaped
+- name: Escape master password for .pgpass format
+  ansible.builtin.set_fact:
+    env_db_password_escaped: "{{ env_db_password | replace(pgpass_escape_backslash_from, pgpass_escape_backslash_to) | replace(pgpass_escape_colon_from, pgpass_escape_colon_to) }}"
+  no_log: true
+
+- name: Make sure ~/.bashrc exists
+  ansible.builtin.file:
+    path: "{{ env_home }}/{{ env_bashrc_name }}"
+    state: touch
+    owner: "{{ env_user }}"
+    group: "{{ env_user }}"
+    mode: "{{ mode_file }}"
+    modification_time: preserve
+    access_time: preserve
+
+- name: Write ~/.custom_vars with the master password export
+  ansible.builtin.copy:
+    dest: "{{ env_home }}/{{ env_custom_vars_name }}"
+    content: "export {{ env_db_password_env_var }}={{ env_db_password | quote }}\n"
+    owner: "{{ env_user }}"
+    group: "{{ env_user }}"
+    mode: "{{ mode_file_private }}"
+  no_log: true
+
+- name: Write ~/.pgpass for the master user
+  ansible.builtin.copy:
+    dest: "{{ env_home }}/{{ env_pgpass_name }}"
+    content: "*:*:*:{{ env_db_user }}:{{ env_db_password_escaped }}\n"
+    owner: "{{ env_user }}"
+    group: "{{ env_user }}"
+    mode: "{{ mode_file_private }}"
+  no_log: true
+
+- name: Load ~/.custom_vars from ~/.bashrc
+  ansible.builtin.lineinfile:
+    path: "{{ env_home }}/{{ env_bashrc_name }}"
+    regexp: "custom_vars"
+    line: "[ -f ~/{{ env_custom_vars_name }} ] && . ~/{{ env_custom_vars_name }}"

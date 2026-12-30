@@ -1,3 +1,10 @@
+# Reads the cluster back from the API, so outputs show the endpoint and port the platform reports
+# (floci reports port 7001 for the cluster; AWS reports the configured 5432).
+data "aws_rds_cluster" "this" {
+  cluster_identifier = aws_rds_cluster.this.cluster_identifier
+  depends_on         = [aws_rds_cluster_instance.primary]
+}
+
 data "aws_security_group" "db_existing" {
   vpc_id = data.aws_vpc.selected.id
 
@@ -24,6 +31,12 @@ resource "aws_rds_cluster" "this" {
   database_name           = var.database_name
   storage_encrypted       = true
   skip_final_snapshot     = true # matches CloudFormation: no snapshot on delete
+
+  # floci reports the cluster port as 7001 (its gateway port) and would reset it to 5432 on
+  # every plan. The port is read back through data.aws_rds_cluster.this instead.
+  lifecycle {
+    ignore_changes = [port]
+  }
 
   tags = {
     Name = "${var.template_name}-cluster"
