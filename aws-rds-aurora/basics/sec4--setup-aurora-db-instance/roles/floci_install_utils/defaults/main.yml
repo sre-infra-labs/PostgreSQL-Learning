@@ -19,6 +19,7 @@ utils_base_packages:
   - groff            # reading help documents
   - mandoc           # for man command
   - iputils          # ping
+  - nc               # port troubleshooting
 
 # Extra utilities requested for day-to-day work on the instance
 utils_extra_packages:

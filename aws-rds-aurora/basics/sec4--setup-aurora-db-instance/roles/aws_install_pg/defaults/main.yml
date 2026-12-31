@@ -1,5 +1,0 @@
----
-# Real AWS (Amazon Linux 2023): versioned packages, systemd managed
-pg_data_dir: "/var/lib/pgsql/{{ pg_major_version }}/data"
-pg_service_name: postgresql
-pg_systemd_initdb_cmd: "/usr/bin/postgresql-setup --initdb"

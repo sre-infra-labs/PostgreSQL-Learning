@@ -9,9 +9,9 @@ ec2_user: ec2-user
 mode_exec_add: "u+x"
 mode_preserve: preserve
 
-# Login user that owns the tools. Real AWS uses ec2-user; floci runs as root.
-tools_user: "{{ 'root' if floci_active | bool else 'ec2-user' }}"
-tools_home: "{{ '/root' if tools_user == 'root' else '/home/' ~ tools_user }}"
+# Login user that owns the tools. Same on AWS and floci: the ansible remote user ec2-user.
+tools_user: "{{ ec2_user }}"
+tools_home: "/home/{{ tools_user }}"
 
 tools_repo_url: https://github.com/acloudfan/Amazon-RDS-Aurora-Postgres-v1.git
 tools_repo_dir: "{{ tools_home }}/Amazon-RDS-Aurora-Postgres-v1"
