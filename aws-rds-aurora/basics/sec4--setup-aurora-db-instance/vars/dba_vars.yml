@@ -8,7 +8,7 @@ aws_region: ap-south-1
 
 # ---- tool versions (change often) ----
 # Set to pin, or leave empty to install the latest version in the dnf repo.
-psql_version: "19"   # PostgreSQL major version; installs psql and pgbench (postgresql<ver>, postgresql<ver>-contrib)
+psql_version: "{{ pg_major_version }}"   # psql and pgbench follow the server major version (postgresql<ver>, postgresql<ver>-contrib); pg_major_version is set per host in envs/*/hosts.yml
 git_version: ""      # e.g. "2.47.1"; empty = latest
 jq_version: ""       # e.g. "1.7.1"; empty = latest
 
